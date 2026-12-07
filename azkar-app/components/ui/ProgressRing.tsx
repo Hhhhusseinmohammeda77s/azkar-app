@@ -1,0 +1,101 @@
+// components/ui/ProgressRing.tsx
+// مؤشر دائري لإتمام الورد اليومي
+
+import React, { useMemo } from 'react';
+import { View, Text, StyleSheet } from 'react-native';
+import Svg, { Circle } from 'react-native-svg';
+import { colors, spacing, typography, glows } from '@/constants/theme';
+
+interface ProgressRingProps {
+  progress: number; // 0 to 1
+  size?: number;
+  strokeWidth?: number;
+  showPercentage?: boolean;
+}
+
+export const ProgressRing: React.FC<ProgressRingProps> = ({
+  progress,
+  size = 60,
+  strokeWidth = 5,
+  showPercentage = true,
+}) => {
+  const clampedProgress = useMemo(
+    () => Math.min(Math.max(progress, 0), 1),
+    [progress]
+  );
+
+  const isCompleted = clampedProgress >= 1;
+  const radius = (size - strokeWidth) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset = circumference * (1 - clampedProgress);
+  const progressColor = isCompleted ? colors.secondary : colors.primary;
+  const percentage = Math.round(clampedProgress * 100);
+
+  return (
+    <View style={[
+      styles.container, 
+      { width: size, height: size, borderRadius: size / 2 },
+      isCompleted ? glows.secondary : glows.primary,
+      { borderWidth: 1.5, borderColor: progressColor } // Android glow fix
+    ]}>
+      <Svg width={size} height={size} style={styles.svg}>
+        {/* الخلفية الدائرية */}
+        <Circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          stroke={colors.surfaceHighlight}
+          strokeWidth={strokeWidth}
+          fill="transparent"
+        />
+        {/* مؤشر التقدم */}
+        <Circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          stroke={progressColor}
+          strokeWidth={strokeWidth}
+          fill="transparent"
+          strokeDasharray={`${circumference}`}
+          strokeDashoffset={strokeDashoffset}
+          strokeLinecap="round"
+          rotation="-90"
+          origin={`${size / 2}, ${size / 2}`}
+        />
+      </Svg>
+      {showPercentage && (
+        <View style={styles.textContainer}>
+          <Text
+            style={[
+              styles.percentageText,
+              { color: progressColor },
+            ]}
+            accessible={true}
+            accessibilityLabel={`${percentage} بالمئة مكتمل`}
+          >
+            {percentage}%
+          </Text>
+        </View>
+      )}
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  svg: {
+    position: 'absolute',
+  },
+  textContainer: {
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  percentageText: {
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.xs,
+    textAlign: 'right',
+  },
+});

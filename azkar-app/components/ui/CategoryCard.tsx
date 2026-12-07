@@ -1,0 +1,268 @@
+// components/ui/CategoryCard.tsx
+// بطاقة الفئة في قائمة المجموعة
+
+import React, { useCallback, useMemo, useState } from 'react';
+import { View, Text, StyleSheet, Pressable, Modal } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
+import { colors, spacing, typography, radius } from '@/constants/theme';
+import { glassStyles } from '@/utils/glassStyles';
+import { getTodayDateString, getMergedAthkar } from '@/utils/athkarHelpers';
+import { useTasbeehStore } from '@/store/useTasbeehStore';
+import { useCustomZekrStore } from '@/store/useCustomZekrStore';
+
+interface CategoryCardProps {
+  category: string;
+  groupColor: string;
+}
+
+export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
+  ({ category }) => {
+    const router = useRouter();
+    const dailyProgress = useTasbeehStore((state) => state.dailyProgress);
+    const lastResetDate = useTasbeehStore((state) => state.lastResetDate);
+    const incrementVisit = useTasbeehStore((state) => state.incrementVisit);
+    const resetCategoryProgress = useTasbeehStore((state) => state.resetCategoryProgress);
+    const categoryVisits = useTasbeehStore((state) => state.categoryVisits);
+    const visits = categoryVisits[category] || 0;
+
+    const customAthkar = useCustomZekrStore((s) => s.customAthkar);
+    const editedAthkar = useCustomZekrStore((s) => s.editedAthkar);
+    const deletedAthkar = useCustomZekrStore((s) => s.deletedAthkar);
+
+    const [resumeModalVisible, setResumeModalVisible] = useState(false);
+
+    const mergedAthkarList = useMemo(
+      () => getMergedAthkar(category, dailyProgress, { customAthkar, editedAthkar, deletedAthkar }),
+      [category, dailyProgress, customAthkar, editedAthkar, deletedAthkar]
+    );
+
+    const athkarCount = useMemo(() => mergedAthkarList.length, [mergedAthkarList]);
+
+    const hasIncompleteSession = useMemo(() => {
+      if (mergedAthkarList.length === 0) return false;
+      const hasStarted = mergedAthkarList.some((z) => z.currentCount > 0);
+      const isCompleted = mergedAthkarList.every((z) => z.isCompleted);
+      return hasStarted && !isCompleted;
+    }, [mergedAthkarList]);
+
+    const isCompleted = useMemo(() => {
+      return mergedAthkarList.length > 0 && mergedAthkarList.every((z) => z.isCompleted);
+    }, [mergedAthkarList]);
+
+    const scale = useSharedValue(1);
+
+    const animatedStyle = useAnimatedStyle(() => ({
+      transform: [{ scale: scale.value }],
+    }));
+
+    const handlePressIn = useCallback(() => {
+      scale.value = withSpring(0.97, { damping: 15 });
+    }, [scale]);
+
+    const handlePressOut = useCallback(() => {
+      scale.value = withSpring(1, { damping: 15 });
+    }, [scale]);
+
+    const navigateToCategory = useCallback(() => {
+      incrementVisit(category);
+      router.push(`/athkar/${encodeURIComponent(category)}`);
+    }, [category, router, incrementVisit]);
+
+    const handlePress = useCallback(() => {
+      const today = getTodayDateString();
+      // إذا فيه تقدم جزئي اليوم — اعرض Modal قبل الدخول
+      if (lastResetDate === today && hasIncompleteSession) {
+        setResumeModalVisible(true);
+      } else {
+        navigateToCategory();
+      }
+    }, [lastResetDate, hasIncompleteSession, navigateToCategory]);
+
+    const handleResume = useCallback(() => {
+      setResumeModalVisible(false);
+      navigateToCategory();
+    }, [navigateToCategory]);
+
+    const handleRestart = useCallback(() => {
+      setResumeModalVisible(false);
+      resetCategoryProgress(category);
+      navigateToCategory();
+    }, [category, resetCategoryProgress, navigateToCategory]);
+
+    return (
+      <>
+        <Animated.View style={[styles.cardContainer, animatedStyle]}>
+          <Pressable
+            onPress={handlePress}
+            onPressIn={handlePressIn}
+            onPressOut={handlePressOut}
+            style={({ pressed }) => [
+              styles.card,
+              glassStyles.glassPanel,
+              pressed && { opacity: 0.85 },
+              isCompleted && styles.cardCompleted,
+            ]}
+            accessible={true}
+            accessibilityLabel={`${category}، ${athkarCount} ذكر`}
+            accessibilityRole="button"
+          >
+            <View style={styles.textContainer}>
+              <Text style={styles.title} numberOfLines={2}>
+                {category}
+              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: 4 }}>
+                <Text style={styles.subtitle}>
+                  {athkarCount} ذكر
+                </Text>
+                {visits > 0 && (
+                  <Text style={[styles.subtitle, { fontSize: typography.sizes.xs }]}>
+                    • عدد الزيارات: {visits}
+                  </Text>
+                )}
+              </View>
+            </View>
+
+            <View style={styles.leftSection}>
+              <Ionicons
+                name="chevron-back-outline"
+                size={20}
+                color={colors.textSecondary}
+              />
+            </View>
+          </Pressable>
+        </Animated.View>
+
+        {/* ─── Resume Session Modal — يظهر قبل الدخول، بدون click-through ─── */}
+        <Modal
+          visible={resumeModalVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setResumeModalVisible(false)}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={styles.resumeModalContainer}>
+              <Text style={styles.resumeModalTitle}>جلسة غير مكتملة</Text>
+              <Text style={styles.resumeModalText}>
+                وجدنا جلسة غير مكتملة لـ "{category}"، هل ترغب في الاستمرار؟
+              </Text>
+              <View style={styles.resumeModalButtons}>
+                <Pressable
+                  style={[styles.resumeModalButton, styles.resumeModalButtonCancel]}
+                  onPress={handleRestart}
+                >
+                  <Text style={styles.resumeModalButtonTextCancel}>لا، ابدأ من جديد</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.resumeModalButton, styles.resumeModalButtonConfirm]}
+                  onPress={handleResume}
+                >
+                  <Text style={styles.resumeModalButtonText}>نعم، استمر</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      </>
+    );
+  }
+);
+
+CategoryCard.displayName = 'CategoryCard';
+
+const styles = StyleSheet.create({
+  cardContainer: {
+    marginBottom: spacing.sm,
+  },
+  card: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: spacing.md,
+    overflow: 'hidden',
+  },
+  cardCompleted: {
+    borderLeftWidth: 3,
+    borderLeftColor: colors.primary,
+  },
+  textContainer: {
+    flex: 1,
+    marginRight: spacing.md,
+  },
+  title: {
+    fontFamily: typography.fonts.uiBold,
+    fontSize: typography.sizes.base,
+    color: colors.textPrimary,
+    textAlign: 'right',
+    marginBottom: spacing.xs,
+  },
+  subtitle: {
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.sm,
+    color: colors.textSecondary,
+    textAlign: 'right',
+  },
+  leftSection: {
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  // ─── Resume Modal ────────────────────────────────────────────
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  resumeModalContainer: {
+    backgroundColor: '#0D1220',
+    padding: spacing.xl,
+    borderRadius: radius.xl,
+    width: '85%',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: colors.surfaceHighlight,
+  },
+  resumeModalTitle: {
+    fontFamily: typography.fonts.uiBold,
+    fontSize: typography.sizes.lg,
+    color: colors.textPrimary,
+    marginBottom: spacing.sm,
+  },
+  resumeModalText: {
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.base,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    marginBottom: spacing.xl,
+    lineHeight: typography.sizes.base * typography.lineHeights.ui,
+  },
+  resumeModalButtons: {
+    flexDirection: 'row',
+    gap: spacing.md,
+    width: '100%',
+  },
+  resumeModalButton: {
+    flex: 1,
+    paddingVertical: spacing.md,
+    borderRadius: radius.md,
+    alignItems: 'center',
+  },
+  resumeModalButtonCancel: {
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderColor: colors.surfaceHighlight,
+  },
+  resumeModalButtonConfirm: {
+    backgroundColor: colors.primary,
+  },
+  resumeModalButtonText: {
+    fontFamily: typography.fonts.uiBold,
+    color: colors.background,
+    fontSize: typography.sizes.base,
+  },
+  resumeModalButtonTextCancel: {
+    fontFamily: typography.fonts.uiBold,
+    color: colors.textSecondary,
+    fontSize: typography.sizes.base,
+  },
+});

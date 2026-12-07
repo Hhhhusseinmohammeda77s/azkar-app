@@ -1,0 +1,296 @@
+import React, { useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TextInput,
+  Pressable,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import Animated, { FadeInDown } from 'react-native-reanimated';
+import { colors, spacing, radius, typography } from '@/constants/theme';
+import { glassStyles } from '@/utils/glassStyles';
+import { useAuthStore } from '@/store/useAuthStore';
+
+const SignupScreen = () => {
+  const router = useRouter();
+  const signUp = useAuthStore((s) => s.signUp);
+  const loading = useAuthStore((s) => s.loading);
+
+  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [secureText, setSecureText] = useState(true);
+
+  const handleSignup = async () => {
+    if (!username.trim() || !email.trim() || !password.trim()) {
+      setErrorMsg('يرجى ملء جميع الحقول المطلوبة');
+      return;
+    }
+
+    if (username.length < 3) {
+      setErrorMsg('اسم المستخدم يجب أن يكون 3 حروف على الأكثر');
+      return;
+    }
+
+    if (password.length < 6) {
+      setErrorMsg('كلمة المرور يجب أن لا تقل عن 6 أحرف');
+      return;
+    }
+
+    setErrorMsg(null);
+    const { error } = await signUp(email.trim(), password, username.trim());
+    if (error) {
+      setErrorMsg(error.message);
+    } else {
+      // توجيه المستخدم لصفحة تأكيد البريد بعد التسجيل الناجح
+      router.push('/auth/verify');
+    }
+  };
+
+  return (
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      style={styles.container}
+    >
+      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        <Animated.View
+          entering={FadeInDown.delay(100).springify().damping(15)}
+          style={styles.headerContainer}
+        >
+          <View style={styles.logoCircle}>
+            <Ionicons name="person-add" size={32} color={colors.primary} />
+          </View>
+          <Text style={styles.title}>إنشاء حساب جديد</Text>
+          <Text style={styles.subtitle}>انضم إلينا لمزامنة تقدمك في حفظ الأذكار</Text>
+        </Animated.View>
+
+        <Animated.View
+          entering={FadeInDown.delay(200).springify().damping(15)}
+          style={[styles.formCard, glassStyles.glassPanelLg]}
+        >
+          {errorMsg && (
+            <View style={styles.errorContainer}>
+              <Ionicons name="alert-circle" size={18} color="#EF4444" />
+              <Text style={styles.errorText}>{errorMsg}</Text>
+            </View>
+          )}
+
+          {/* اسم المستخدم */}
+          <Text style={styles.inputLabel}>اسم المستخدم</Text>
+          <View style={styles.inputContainer}>
+            <Ionicons name="person-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
+            <TextInput
+              style={styles.input}
+              placeholder="اختر اسم مستخدم مميز"
+              placeholderTextColor={colors.textSecondary}
+              value={username}
+              onChangeText={setUsername}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+          </View>
+
+          {/* البريد الإلكتروني */}
+          <Text style={styles.inputLabel}>البريد الإلكتروني</Text>
+          <View style={styles.inputContainer}>
+            <Ionicons name="mail-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
+            <TextInput
+              style={styles.input}
+              placeholder="أدخل بريدك الإلكتروني الفعلي"
+              placeholderTextColor={colors.textSecondary}
+              value={email}
+              onChangeText={setEmail}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="email-address"
+            />
+          </View>
+
+          {/* كلمة المرور */}
+          <Text style={styles.inputLabel}>كلمة المرور</Text>
+          <View style={styles.inputContainer}>
+            <Pressable onPress={() => setSecureText(!secureText)} hitSlop={10}>
+              <Ionicons
+                name={secureText ? 'eye-off-outline' : 'eye-outline'}
+                size={18}
+                color={colors.textSecondary}
+                style={styles.eyeIcon}
+              />
+            </Pressable>
+            <TextInput
+              style={styles.input}
+              placeholder="اختر كلمة مرور قوية"
+              placeholderTextColor={colors.textSecondary}
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry={secureText}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <Ionicons name="lock-closed-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
+          </View>
+
+          {/* زر التسجيل */}
+          <Pressable
+            style={({ pressed }) => [
+              styles.btnSubmit,
+              pressed && { opacity: 0.9 },
+              loading && { opacity: 0.7 },
+            ]}
+            onPress={handleSignup}
+            disabled={loading}
+          >
+            {loading ? (
+              <ActivityIndicator color={colors.background} />
+            ) : (
+              <Text style={styles.btnSubmitText}>إنشاء الحساب</Text>
+            )}
+          </Pressable>
+
+          {/* زر العودة لتسجيل الدخول */}
+          <Pressable
+            style={({ pressed }) => [styles.btnSecondary, pressed && { opacity: 0.8 }]}
+            onPress={() => router.back()}
+          >
+            <Text style={styles.btnSecondaryText}>لديك حساب بالفعل؟ تسجيل الدخول</Text>
+          </Pressable>
+        </Animated.View>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+};
+
+export default SignupScreen;
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  scrollContent: {
+    flexGrow: 1,
+    paddingHorizontal: spacing.lg,
+    paddingTop: 40,
+    paddingBottom: spacing.xl,
+    justifyContent: 'center',
+  },
+  headerContainer: {
+    alignItems: 'center',
+    marginBottom: spacing.xl,
+  },
+  logoCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: 'rgba(16, 217, 160, 0.12)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: spacing.md,
+  },
+  title: {
+    fontFamily: typography.fonts.uiBold,
+    fontSize: typography.sizes.xl,
+    color: colors.textPrimary,
+    textAlign: 'center',
+  },
+  subtitle: {
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.sm,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    marginTop: 6,
+  },
+
+  // ─── Form Card ──────────────────────────────────────────────
+  formCard: {
+    padding: spacing.lg,
+    marginBottom: spacing.lg,
+  },
+  errorContainer: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    padding: spacing.md,
+    borderRadius: radius.md,
+    marginBottom: spacing.md,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.25)',
+  },
+  errorText: {
+    fontFamily: typography.fonts.ui,
+    fontSize: 12,
+    color: '#F87171',
+    flex: 1,
+    textAlign: 'right',
+  },
+  inputLabel: {
+    fontFamily: typography.fonts.uiBold,
+    fontSize: 13,
+    color: colors.textPrimary,
+    textAlign: 'right',
+    marginBottom: spacing.xs,
+  },
+  inputContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    marginBottom: spacing.md,
+    height: 48,
+  },
+  inputIcon: {
+    marginLeft: spacing.xs,
+  },
+  eyeIcon: {
+    marginRight: spacing.xs,
+  },
+  input: {
+    flex: 1,
+    height: '100%',
+    color: colors.textPrimary,
+    fontFamily: typography.fonts.ui,
+    fontSize: 14,
+    textAlign: 'right',
+  },
+  btnSubmit: {
+    backgroundColor: colors.primary,
+    height: 48,
+    borderRadius: radius.md,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: spacing.sm,
+    shadowColor: colors.glowPrimary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  btnSubmitText: {
+    fontFamily: typography.fonts.uiBold,
+    fontSize: typography.sizes.base,
+    color: colors.background,
+  },
+  btnSecondary: {
+    height: 48,
+    borderRadius: radius.md,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: spacing.sm,
+  },
+  btnSecondaryText: {
+    fontFamily: typography.fonts.ui,
+    fontSize: 14,
+    color: colors.textSecondary,
+  },
+});

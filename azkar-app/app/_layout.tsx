@@ -1,0 +1,196 @@
+// app/_layout.tsx
+// Root Layout — RTL + Fonts + Deep Link handler + SafeArea + Auth Guard
+
+import React, { useEffect } from 'react';
+import { I18nManager, Platform } from 'react-native';
+import { Stack, useRouter, useSegments } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import * as SplashScreen from 'expo-splash-screen';
+import { useFonts } from 'expo-font';
+import {
+  Cairo_400Regular,
+  Cairo_700Bold,
+} from '@expo-google-fonts/cairo';
+import { Amiri_400Regular } from '@expo-google-fonts/amiri';
+import { useLastNotificationResponse } from 'expo-notifications';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { colors, typography } from '@/constants/theme';
+import { useTasbeehStore } from '@/store/useTasbeehStore';
+import { useStreakStore } from '@/store/useStreakStore';
+import { useAuthStore } from '@/store/useAuthStore';
+
+// ─── RTL إلزامي ───────────────────────────────────────────────
+I18nManager.forceRTL(true);
+I18nManager.allowRTL(true);
+
+// ─── إبقاء SplashScreen حتى تحميل الخطوط والتحقق ─────────────────────
+SplashScreen.preventAutoHideAsync();
+
+// ─── مكون معالجة الإشعارات (للهواتف فقط) ──────────────────────
+const NotificationHandler = () => {
+  const response = useLastNotificationResponse();
+  const router = useRouter();
+
+  useEffect(() => {
+    const url = response?.notification?.request?.content?.data?.url;
+    if (url && typeof url === 'string') {
+      router.push(url as never);
+    }
+  }, [response, router]);
+
+  return null;
+};
+
+const RootLayout = () => {
+  const checkAndResetIfNewDay = useTasbeehStore(
+    (state) => state.checkAndResetIfNewDay
+  );
+
+  const session = useAuthStore((s) => s.session);
+  const skipped = useAuthStore((s) => s.skipped);
+  const loading = useAuthStore((s) => s.loading);
+  const initialized = useAuthStore((s) => s.initialized);
+  const initializeAuth = useAuthStore((s) => s.initialize);
+
+  const segments = useSegments();
+  const router = useRouter();
+
+  // ─── تحميل الخطوط ────────────────────────────────────────────
+  const [fontsLoaded] = useFonts({
+    Cairo_400Regular,
+    Cairo_700Bold,
+    Amiri_400Regular,
+    KFGQPC_Hafs: require('../assets/fonts/KFGQPC_Hafs.ttf'),
+  });
+
+  // ─── تهيئة نظام المصادقة والأمان ──────────────────────────────
+  useEffect(() => {
+    initializeAuth();
+  }, [initializeAuth]);
+
+  // ─── حماية المسارات والتوجيه التلقائي (Auth Guard) ──────────────
+  useEffect(() => {
+    if (!fontsLoaded || !initialized || loading) return;
+
+    const inAuthGroup = segments[0] === 'auth';
+
+    if (!session && !skipped) {
+      // إذا لم يكن مسجلاً ولم يتخطَ، نوجهه لشاشة الدخول
+      if (!inAuthGroup) {
+        router.replace('/auth/login');
+      }
+    } else {
+      // إذا كان مسجلاً أو متخطياً وهو في صفحة الدخول، نوجهه للرئيسية
+      if (inAuthGroup) {
+        router.replace('/');
+      }
+    }
+  }, [session, skipped, loading, segments, fontsLoaded, initialized]);
+
+  // ─── إخفاء SplashScreen بعد التحميل الكامل ─────────────────────
+  useEffect(() => {
+    if (fontsLoaded && initialized) {
+      SplashScreen.hideAsync();
+    }
+  }, [fontsLoaded, initialized]);
+
+  // ─── Reset يومي وفحص السلسلة عند فتح التطبيق ────────────────────────
+  useEffect(() => {
+    if (fontsLoaded) {
+      checkAndResetIfNewDay();
+    }
+  }, [fontsLoaded, checkAndResetIfNewDay]);
+
+  const checkStreakOnAppOpen = useStreakStore((s) => s.checkStreakOnAppOpen);
+  useEffect(() => {
+    if (fontsLoaded) {
+      checkStreakOnAppOpen();
+    }
+  }, [fontsLoaded, checkStreakOnAppOpen]);
+
+  // ─── انتظار الخطوط ونظام التحقق ────────────────────────────────
+  if (!fontsLoaded || !initialized) {
+    return null;
+  }
+
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider style={{ backgroundColor: colors.background }}>
+        <StatusBar style="light" backgroundColor="#04080F" />
+        {Platform.OS !== 'web' && <NotificationHandler />}
+        <Stack
+          screenOptions={{
+            headerStyle: {
+              backgroundColor: colors.background,
+            },
+            headerTintColor: colors.textPrimary,
+            headerTitleStyle: {
+              fontFamily: typography.fonts.uiBold,
+              fontSize: typography.sizes.lg,
+            },
+            headerBackTitle: 'رجوع',
+            contentStyle: {
+              backgroundColor: colors.background,
+            },
+            animation: 'slide_from_left',
+          }}
+        >
+          <Stack.Screen
+            name="index"
+            options={{
+              title: 'أذكار المسلم',
+              headerTitleAlign: 'center',
+            }}
+          />
+          <Stack.Screen
+            name="auth/login"
+            options={{
+              headerShown: false,
+              gestureEnabled: false,
+            }}
+          />
+          <Stack.Screen
+            name="auth/signup"
+            options={{
+              headerShown: false,
+            }}
+          />
+          <Stack.Screen
+            name="auth/verify"
+            options={{
+              headerShown: false,
+              gestureEnabled: false,
+            }}
+          />
+          <Stack.Screen
+            name="group/[groupId]"
+            options={{
+              title: '',
+            }}
+          />
+          <Stack.Screen
+            name="athkar/[category]"
+            options={{
+              title: '',
+            }}
+          />
+          <Stack.Screen
+            name="settings"
+            options={{
+              title: 'الإعدادات',
+            }}
+          />
+          <Stack.Screen
+            name="dashboard"
+            options={{
+              title: 'لوحة التحليلات',
+            }}
+          />
+        </Stack>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
+  );
+};
+
+export default RootLayout;
