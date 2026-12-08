@@ -1,8 +1,13 @@
 import { create } from 'zustand';
 import { createMMKV } from 'react-native-mmkv';
+import { AppState } from 'react-native';
 import { supabase } from '@/utils/supabase';
 import { useStreakStore } from './useStreakStore';
-import type { User, Session } from '@supabase/supabase-js';
+import { useTasbeehStore } from './useTasbeehStore';
+import { useCustomZekrStore } from './useCustomZekrStore';
+import { usePreferenceStore } from './usePreferenceStore';
+import { setLocalDataOwner } from '@/utils/localOwnerStorage';
+import type { User, Session, AuthError } from '@supabase/supabase-js';
 
 const authStorage = createMMKV({ id: 'auth-storage' });
 
@@ -12,90 +17,172 @@ interface AuthState {
   loading: boolean;
   skipped: boolean;
   initialized: boolean;
-
-  // Actions
+  syncStatus: 'idle' | 'syncing' | 'synced' | 'offline';
+  syncError: string | null;
   initialize: () => Promise<void>;
-  signUp: (email: string, password: string,username: string) => Promise<{ error: any }>;
-  signIn: (emailOrUsername: string, password: string) => Promise<{ error: any }>;
-  signOut: () => Promise<void>;
+  signUp: (email: string, password: string, username: string) => Promise<{ error: AuthError | null }>;
+  signIn: (emailOrUsername: string, password: string) => Promise<{ error: AuthError | null }>;
+  signOut: () => Promise<{ error: AuthError | null }>;
   skip: () => void;
   resetSkip: () => void;
+  retrySync: () => Promise<void>;
 }
 
-// دمج البيانات المحلية مع البيانات السحابية عند تسجيل الدخول
-const mergeAndSyncData = async (userId: string) => {
+let activeSyncUserId: string | null = null;
+let syncGeneration = 0;
+let syncTimeout: ReturnType<typeof setTimeout> | null = null;
+let syncQueue: Promise<void> = Promise.resolve();
+let hydratingCloud = false;
+
+const hydrateCloudSnapshot = (data: Parameters<ReturnType<typeof useStreakStore.getState>['hydrateFromCloud']>[0]) => {
+  hydratingCloud = true;
   try {
-    // 1. جلب البيانات المحلية من MMKV
+    useStreakStore.getState().hydrateFromCloud(data);
+  } finally {
+    hydratingCloud = false;
+  }
+};
+
+const activateLocalOwner = (userId: string | null) => {
+  if (!setLocalDataOwner(userId)) return;
+  syncGeneration++;
+  if (syncTimeout) clearTimeout(syncTimeout);
+  syncTimeout = null;
+  usePreferenceStore.getState().hydrateForOwner();
+  useCustomZekrStore.getState().hydrateForOwner();
+  useTasbeehStore.getState().hydrateForOwner();
+  useStreakStore.getState().hydrateForOwner();
+};
+
+const isCurrentSync = (userId: string, generation: number) =>
+  activeSyncUserId === userId && syncGeneration === generation;
+
+const uploadSnapshot = async (userId: string, merge: boolean) => {
+  const generation = syncGeneration;
+  if (!isCurrentSync(userId, generation)) return;
+  useAuthStore.setState({ syncStatus: 'syncing', syncError: null });
+
+  try {
     const localState = useStreakStore.getState();
+    let cloudData: {
+      total_athkar_count?: number;
+      current_streak?: number;
+      longest_streak?: number;
+      completion_history?: Record<string, { morning: boolean; evening: boolean; sleep: boolean }>;
+      grace_used_dates?: string[];
+    } | null = null;
 
-    // 2. جلب البيانات السحابية الحالية للمستخدم
-    const { data: cloudData, error } = await supabase
-      .from('user_progress')
-      .select('*')
-      .eq('id', userId)
-      .single();
-
-    if (error && error.code !== 'PGRST116') {
-      // PGRST116 تعني عدم وجود سجل للمستخدم بعد (جديد)
-      throw error;
+    if (merge) {
+      const { data, error } = await supabase
+        .from('user_progress')
+        .select('*')
+        .eq('id', userId)
+        .maybeSingle();
+      if (error) throw error;
+      if (!isCurrentSync(userId, generation)) return;
+      cloudData = data;
     }
 
-    let mergedTotal = localState.totalAthkarCount;
-    let mergedCurrentStreak = localState.currentStreak;
-    let mergedLongestStreak = localState.longestStreak;
-    let mergedHistory = { ...localState.completionHistory };
-    let mergedGrace = [...localState.graceUsedDates];
-    let mergedLastCompleted = localState.lastCompletedDate;
+    let totalAthkarCount = localState.totalAthkarCount;
+    let currentStreak = localState.currentStreak;
+    let longestStreak = localState.longestStreak;
+    let lastCompletedDate = localState.lastCompletedDate;
+    let completionHistory = { ...localState.completionHistory };
+    let graceUsedDates = [...localState.graceUsedDates];
 
     if (cloudData) {
-      // دمج الأعداد والـ Streaks (الأخذ بالأكبر)
-      mergedTotal = Math.max(localState.totalAthkarCount, cloudData.total_athkar_count || 0);
-      mergedLongestStreak = Math.max(localState.longestStreak, cloudData.longest_streak || 0);
-
-      // دمج سجلات الإتمام
+      totalAthkarCount = Math.max(totalAthkarCount, cloudData.total_athkar_count || 0);
+      longestStreak = Math.max(longestStreak, cloudData.longest_streak || 0);
       const cloudHistory = cloudData.completion_history || {};
-      mergedHistory = { ...cloudHistory, ...localState.completionHistory };
-
-      // آخر يوم مكتمل في السحابة (صباحاً ومساءً معاً)
+      completionHistory = { ...cloudHistory, ...localState.completionHistory };
       const cloudLatestDate = Object.keys(cloudHistory)
-        .filter((d) => cloudHistory[d]?.morning && cloudHistory[d]?.evening)
+        .filter((date) => cloudHistory[date]?.morning && cloudHistory[date]?.evening)
         .sort()
         .pop() ?? null;
-
-      // السلسلة الحالية: من الطرف صاحب آخر إتمام (وليس الأكبر — الأكبر قد يُحيي سلسلة منقطعة)
-      const localLatest = localState.lastCompletedDate;
-      const cloudIsFresher = cloudLatestDate !== null && (localLatest === null || cloudLatestDate > localLatest);
-      mergedCurrentStreak = cloudIsFresher ? (cloudData.current_streak || 0) : localState.currentStreak;
-      mergedLastCompleted = cloudIsFresher ? cloudLatestDate : localLatest;
-
-      // دمج تواريخ السماح الفريدة
-      const cloudGrace = cloudData.grace_used_dates || [];
-      mergedGrace = Array.from(new Set([...cloudGrace, ...localState.graceUsedDates]));
+      if (cloudLatestDate && (!lastCompletedDate || cloudLatestDate > lastCompletedDate)) {
+        currentStreak = cloudData.current_streak || 0;
+        lastCompletedDate = cloudLatestDate;
+      }
+      graceUsedDates = Array.from(new Set([...(cloudData.grace_used_dates || []), ...graceUsedDates]));
     }
 
-    // 3. تحديث المتجر المحلي بالبيانات المدمجة — مع الحفظ في MMKV (setState وحده لا يحفظ)
-    useStreakStore.getState().hydrateFromCloud({
-      totalAthkarCount: mergedTotal,
-      currentStreak: mergedCurrentStreak,
-      longestStreak: mergedLongestStreak,
-      lastCompletedDate: mergedLastCompleted,
-      completionHistory: mergedHistory,
-      graceUsedDates: mergedGrace,
-    });
+    // النشاط الذي حدث أثناء القراءة لا يُستبدل بلقطة أقدم.
+    const latestState = useStreakStore.getState();
+    completionHistory = { ...completionHistory, ...latestState.completionHistory };
+    totalAthkarCount = Math.max(totalAthkarCount, latestState.totalAthkarCount);
+    longestStreak = Math.max(longestStreak, latestState.longestStreak);
+    if (latestState.lastCompletedDate && (!lastCompletedDate || latestState.lastCompletedDate >= lastCompletedDate)) {
+      lastCompletedDate = latestState.lastCompletedDate;
+      currentStreak = latestState.currentStreak;
+    }
+    graceUsedDates = Array.from(new Set([...graceUsedDates, ...latestState.graceUsedDates]));
 
-    // 4. حفظ البيانات المدمجة في السحابة
-    await supabase.from('user_progress').upsert({
-      id: userId,
-      total_athkar_count: mergedTotal,
-      current_streak: mergedCurrentStreak,
-      longest_streak: mergedLongestStreak,
-      completion_history: mergedHistory,
-      grace_used_dates: mergedGrace,
-      updated_at: new Date().toISOString(),
-    });
-  } catch (err) {
-    console.error('Failed to merge and sync data:', err);
+    const snapshot = {
+      totalAthkarCount,
+      currentStreak,
+      longestStreak,
+      lastCompletedDate,
+      completionHistory,
+      graceUsedDates,
+    };
+    if (isCurrentSync(userId, generation)) {
+      hydrateCloudSnapshot(snapshot);
+      const { error } = await supabase.from('user_progress').upsert({
+        id: userId,
+        total_athkar_count: totalAthkarCount,
+        current_streak: currentStreak,
+        longest_streak: longestStreak,
+        completion_history: completionHistory,
+        grace_used_dates: graceUsedDates,
+        updated_at: new Date().toISOString(),
+      });
+      if (error) throw error;
+    }
+
+    if (isCurrentSync(userId, generation)) {
+      useAuthStore.setState({ syncStatus: 'synced', syncError: null });
+    }
+  } catch (error) {
+    if (isCurrentSync(userId, generation)) {
+      useAuthStore.setState({
+        syncStatus: 'offline',
+        syncError: 'تعذرت المزامنة السحابية. بياناتك محفوظة على هذا الجهاز.',
+      });
+    }
+    console.error('Failed to sync progress:', error);
   }
+};
+
+const queueSync = (userId: string, merge: boolean): Promise<void> => {
+  const generation = syncGeneration;
+  syncQueue = syncQueue.then(async () => {
+    if (!isCurrentSync(userId, generation)) return;
+    if (syncTimeout) clearTimeout(syncTimeout);
+    syncTimeout = null;
+    await uploadSnapshot(userId, merge);
+    // لا تسمح لردّ قديم بالعودة بعد تغيير الحساب.
+    if (!isCurrentSync(userId, syncGeneration)) return;
+  });
+  return syncQueue;
+};
+
+const scheduleSync = () => {
+  const userId = activeSyncUserId;
+  if (!userId || hydratingCloud) return;
+  if (syncTimeout) clearTimeout(syncTimeout);
+  syncTimeout = setTimeout(() => {
+    syncTimeout = null;
+    void queueSync(userId, false);
+  }, 1000);
+};
+
+const networkError = (error: unknown): AuthError => {
+  if (error instanceof Error && 'status' in error) return error as AuthError;
+  return {
+    name: 'AuthRetryableFetchError',
+    message: 'تعذر الاتصال بالخادم. تحقق من الإنترنت وحاول مرة أخرى.',
+    status: 0,
+  } as AuthError;
 };
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -104,97 +191,115 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   loading: true,
   skipped: authStorage.getBoolean('skipped') ?? false,
   initialized: false,
+  syncStatus: 'idle',
+  syncError: null,
 
   initialize: async () => {
     if (get().initialized) return;
-
-    // 1. جلب الجلسة الحالية من التخزين الآمن
-    const { data: { session } } = await supabase.auth.getSession();
-    
-    set({
-      session,
-      user: session?.user ?? null,
-      loading: false,
-      initialized: true,
-    });
-
-    // دمج البيانات السحابية عند وجود جلسة (INITIAL_SESSION لا يطلق SIGNED_IN)
-    if (session?.user) {
-      await mergeAndSyncData(session.user.id);
+    try {
+      const { data: { session }, error } = await supabase.auth.getSession();
+      if (error) throw error;
+      activeSyncUserId = session?.user?.id ?? null;
+      activateLocalOwner(activeSyncUserId);
+      set({
+        session,
+        user: session?.user ?? null,
+        syncStatus: session?.user ? 'offline' : 'idle',
+      });
+      if (session?.user) void queueSync(session.user.id, true);
+    } catch {
+      // لا نحذف جلسة موجودة في الذاكرة بسبب فشل شبكي مؤقت.
+      activeSyncUserId = get().user?.id ?? null;
+      activateLocalOwner(activeSyncUserId);
+    } finally {
+      set({ loading: false, initialized: true });
     }
 
-    // 2. الاستماع لتغيرات الجلسة (تسجيل دخول، تسجيل خروج، إلخ)
-    supabase.auth.onAuthStateChange(async (event, newSession) => {
+    supabase.auth.onAuthStateChange((event, newSession) => {
+      const userId = newSession?.user?.id ?? null;
+      const previousUserId = get().user?.id ?? null;
+      activeSyncUserId = userId;
+      activateLocalOwner(userId);
       set({
         session: newSession,
         user: newSession?.user ?? null,
         loading: false,
+        syncStatus: userId
+          ? (previousUserId === userId ? get().syncStatus : 'offline')
+          : 'idle',
+        syncError: userId ? get().syncError : null,
       });
-
-      if (event === 'SIGNED_IN' && newSession?.user) {
-        // عند تسجيل الدخول الناجح، نقوم بدمج ومزامنة البيانات مباشرة
-        await mergeAndSyncData(newSession.user.id);
-      }
+      if (event === 'SIGNED_IN' && userId) void queueSync(userId, true);
     });
   },
 
   signUp: async (email, password, username) => {
     set({ loading: true });
-    
-    // إنشاء الحساب في نظام المصادقة بـ Supabase
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: {
-          username,
-        },
-      },
-    });
-
-    set({ loading: false });
-    return { error };
+    try {
+      const { error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: { data: { username: username.trim() } },
+      });
+      return { error };
+    } catch (error) {
+      return { error: networkError(error) };
+    } finally {
+      set({ loading: false });
+    }
   },
 
   signIn: async (emailOrUsername, password) => {
     set({ loading: true });
-
-    let email = emailOrUsername;
-
-    // إذا لم يكن بريداً إلكترونياً، نفترض أنه اسم مستخدم ونبحث عنه في قاعدة البيانات
-    if (!emailOrUsername.includes('@')) {
-      try {
-        // البحث عن البريد عبر دالة آمنة (لا قراءة عامة لجدول user_profiles)
-        const { data: resolvedEmail } = await supabase.rpc(
+    try {
+      const identifier = emailOrUsername.trim();
+      let email = identifier;
+      if (!identifier.includes('@')) {
+        const { data: resolvedEmail, error: lookupError } = await supabase.rpc(
           'get_email_by_username',
-          { p_username: emailOrUsername }
+          { p_username: identifier.toLocaleLowerCase('en-US') }
         );
-
-        if (typeof resolvedEmail === 'string' && resolvedEmail) {
-          email = resolvedEmail;
+        if (lookupError) throw lookupError;
+        if (typeof resolvedEmail !== 'string' || !resolvedEmail) {
+          return {
+            error: {
+              name: 'AuthApiError',
+              message: 'بيانات الدخول غير صحيحة، يرجى التحقق من اسم المستخدم وكلمة المرور',
+              status: 400,
+            } as AuthError,
+          };
         }
-      } catch {
-        // إذا فشل البحث، نترك الإيميل كما هو ليدعه يفشل في Supabase
+        email = resolvedEmail;
       }
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      return { error };
+    } catch (error) {
+      return { error: networkError(error) };
+    } finally {
+      set({ loading: false });
     }
-
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
-
-    set({ loading: false });
-    return { error };
   },
 
   signOut: async () => {
     set({ loading: true });
-    await supabase.auth.signOut();
-    authStorage.remove('skipped');
-    set({ user: null, session: null, skipped: false, loading: false });
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) return { error };
+      activeSyncUserId = null;
+      activateLocalOwner(null);
+      authStorage.remove('skipped');
+      set({ user: null, session: null, skipped: false, syncStatus: 'idle', syncError: null });
+      return { error: null };
+    } catch (error) {
+      return { error: networkError(error) };
+    } finally {
+      set({ loading: false });
+    }
   },
 
   skip: () => {
+    activeSyncUserId = null;
+    activateLocalOwner(null);
     authStorage.set('skipped', true);
     set({ skipped: true });
   },
@@ -203,32 +308,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     authStorage.remove('skipped');
     set({ skipped: false });
   },
+
+  retrySync: async () => {
+    const userId = get().user?.id;
+    if (userId) await queueSync(userId, true);
+  },
 }));
 
-// ─── اشتراك ذكي لمزامنة البيانات السحابية تلقائياً عند أي تعديل للورد ───
-// مزامنة مضبوطة: إرسال آخر حالة فقط بعد هدوء 1 ثانية — إصلاح سباق كان يجعل
-// upserts متزامنة بلقطات قديمة تكتب فوق الأحدث في السحابة
-let syncTimeout: ReturnType<typeof setTimeout> | null = null;
 useStreakStore.subscribe(() => {
-  if (syncTimeout) clearTimeout(syncTimeout);
-  syncTimeout = setTimeout(async () => {
-    syncTimeout = null;
-    const state = useStreakStore.getState();
-    const session = (await supabase.auth.getSession()).data.session;
-    if (session?.user) {
-      try {
-        await supabase.from('user_progress').upsert({
-          id: session.user.id,
-          total_athkar_count: state.totalAthkarCount,
-          current_streak: state.currentStreak,
-          longest_streak: state.longestStreak,
-          completion_history: state.completionHistory,
-          grace_used_dates: state.graceUsedDates,
-          updated_at: new Date().toISOString(),
-        });
-      } catch {
-        // فشل صامت في حالة عدم وجود إنترنت (سيعاد المزامنة عند الفتح القادم)
-      }
-    }
-  }, 1000);
+  if (activeSyncUserId && !hydratingCloud) scheduleSync();
+});
+
+AppState.addEventListener('change', (state) => {
+  if (state === 'active') {
+    const userId = useAuthStore.getState().user?.id;
+    if (userId) void queueSync(userId, true);
+  }
 });

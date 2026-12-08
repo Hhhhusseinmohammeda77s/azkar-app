@@ -4,7 +4,8 @@
 import React, { useMemo } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
-import { colors, spacing, typography, glows } from '@/constants/theme';
+import { typography, type Colors } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
 
 interface ProgressRingProps {
   progress: number; // 0 to 1
@@ -19,6 +20,8 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
   strokeWidth = 5,
   showPercentage = true,
 }) => {
+  const { colors, glows, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
   const clampedProgress = useMemo(
     () => Math.min(Math.max(progress, 0), 1),
     [progress]
@@ -81,7 +84,7 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createScreenStyles = (colors: Colors) => StyleSheet.create({
   container: {
     justifyContent: 'center',
     alignItems: 'center',

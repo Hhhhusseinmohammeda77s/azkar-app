@@ -2,18 +2,23 @@
 // قائمة الفئات داخل المجموعة
 
 import React, { useMemo, useCallback } from 'react';
-import { View, Text, StyleSheet } from 'react-native';
-import { useLocalSearchParams, useNavigation } from 'expo-router';
+import { View, Text, StyleSheet, Pressable } from 'react-native';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { colors, spacing, typography } from '@/constants/theme';
+import { spacing, typography, radius, type Colors } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
 import { getGroupById } from '@/constants/groups';
 import { CategoryCard } from '@/components/ui/CategoryCard';
 import type { GroupId } from '@/constants/groups';
 
 const GroupScreen = () => {
+  const { colors, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
   const { groupId } = useLocalSearchParams<{ groupId: string }>();
   const navigation = useNavigation();
+  const router = useRouter();
+  const goHome = useCallback(() => router.replace('/'), [router]);
 
   const group = useMemo(
     () => getGroupById(groupId as GroupId),
@@ -36,7 +41,7 @@ const GroupScreen = () => {
         groupColor={group?.color ?? colors.primary}
       />
     ),
-    [group?.color]
+    [group?.color, colors.primary]
   );
 
   const keyExtractor = useCallback(
@@ -49,6 +54,9 @@ const GroupScreen = () => {
       <SafeAreaView style={styles.container} edges={['bottom']}>
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyText}>المجموعة غير موجودة</Text>
+          <Pressable style={styles.homeButton} onPress={goHome} accessibilityRole="button">
+            <Text style={styles.homeButtonText}>العودة إلى الرئيسية</Text>
+          </Pressable>
         </View>
       </SafeAreaView>
     );
@@ -77,7 +85,7 @@ const GroupScreen = () => {
 
 export default GroupScreen;
 
-const styles = StyleSheet.create({
+const createScreenStyles = (colors: Colors) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.background,
@@ -101,6 +109,18 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  homeButton: {
+    marginTop: spacing.lg,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+    backgroundColor: colors.primary,
+    borderRadius: radius.md,
+  },
+  homeButtonText: {
+    color: colors.background,
+    fontFamily: typography.fonts.uiBold,
+    fontSize: typography.sizes.base,
   },
   emptyText: {
     fontFamily: typography.fonts.ui,

@@ -12,13 +12,15 @@ import {
   Cairo_700Bold,
 } from '@expo-google-fonts/cairo';
 import { Amiri_400Regular } from '@expo-google-fonts/amiri';
-import { useLastNotificationResponse } from 'expo-notifications';
+import { useLastNotificationResponse, clearLastNotificationResponse } from 'expo-notifications';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { colors, typography } from '@/constants/theme';
+import { typography } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { useStreakStore } from '@/store/useStreakStore';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useUpdates } from '@/hooks/useUpdates';
 
 // ─── RTL إلزامي ───────────────────────────────────────────────
 I18nManager.forceRTL(true);
@@ -28,21 +30,45 @@ I18nManager.allowRTL(true);
 SplashScreen.preventAutoHideAsync();
 
 // ─── مكون معالجة الإشعارات (للهواتف فقط) ──────────────────────
-const NotificationHandler = () => {
+const NotificationHandler = ({ ready }: { ready: boolean }) => {
   const response = useLastNotificationResponse();
   const router = useRouter();
+  const segments = useSegments();
+  const session = useAuthStore((s) => s.session);
+  const skipped = useAuthStore((s) => s.skipped);
+  const handledResponse = React.useRef<object | null>(null);
+  const [pendingUrl, setPendingUrl] = React.useState<string | null>(null);
+  const userId = session?.user?.id;
 
   useEffect(() => {
+    if (!ready) return;
     const url = response?.notification?.request?.content?.data?.url;
-    if (url && typeof url === 'string') {
+    if (typeof url !== 'string' || (!session && !skipped)) return;
+    if (!response || handledResponse.current === response) return;
+    setPendingUrl(url);
+  }, [response, router, ready, segments, session, skipped, userId]);
+
+  useEffect(() => {
+    if (!ready || !pendingUrl || (!session && !skipped)) return;
+    const url = pendingUrl;
+    setPendingUrl(null);
+    if (response) handledResponse.current = response;
+    clearLastNotificationResponse();
+    if (segments[0] === 'auth') {
+      router.replace(url as never);
+    } else {
       router.push(url as never);
     }
-  }, [response, router]);
+  }, [pendingUrl, response, router, ready, segments, session, skipped]);
 
   return null;
 };
 
 const RootLayout = () => {
+  const { mode, colors } = useAppTheme();
+  // يفحص وينزّل بهدوء دون انتظار أو تنبيه أو إعادة تشغيل مفاجئة.
+  useUpdates();
+
   const checkAndResetIfNewDay = useTasbeehStore(
     (state) => state.checkAndResetIfNewDay
   );
@@ -129,8 +155,8 @@ const RootLayout = () => {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider style={{ backgroundColor: colors.background }}>
-        <StatusBar style="light" backgroundColor="#04080F" />
-        {Platform.OS !== 'web' && <NotificationHandler />}
+        <StatusBar style={mode === 'dark' ? 'light' : 'dark'} backgroundColor={colors.background} />
+        {Platform.OS !== 'web' && <NotificationHandler ready={fontsLoaded && initialized && !loading} />}
         <Stack
           screenOptions={{
             headerStyle: {
@@ -176,6 +202,13 @@ const RootLayout = () => {
             }}
           />
           <Stack.Screen
+            name="auth/reset-password"
+            options={{
+              headerShown: false,
+              gestureEnabled: false,
+            }}
+          />
+          <Stack.Screen
             name="group/[groupId]"
             options={{
               title: '',
@@ -197,6 +230,12 @@ const RootLayout = () => {
             name="dashboard"
             options={{
               title: 'لوحة التحليلات',
+            }}
+          />
+          <Stack.Screen
+            name="weekly-stats"
+            options={{
+              title: 'الإحصاءات الأسبوعية',
             }}
           />
           <Stack.Screen

@@ -13,11 +13,15 @@ import {
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown } from 'react-native-reanimated';
-import { colors, spacing, radius, typography } from '@/constants/theme';
-import { glassStyles } from '@/utils/glassStyles';
+import { spacing, radius, typography, type Colors } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
 import { useAuthStore } from '@/store/useAuthStore';
+import * as Linking from 'expo-linking';
+import { supabase } from '@/utils/supabase';
 
 const LoginScreen = () => {
+  const { colors, glassStyles, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
   const router = useRouter();
   const signIn = useAuthStore((s) => s.signIn);
   const skip = useAuthStore((s) => s.skip);
@@ -27,6 +31,29 @@ const LoginScreen = () => {
   const [password, setPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [secureText, setSecureText] = useState(true);
+  const [resetLoading, setResetLoading] = useState(false);
+
+  const handleForgotPassword = async () => {
+    const email = emailOrUser.trim();
+    if (!email.includes('@')) {
+      setErrorMsg('أدخل بريدك الإلكتروني أعلاه لإرسال رابط إعادة التعيين');
+      return;
+    }
+    setErrorMsg(null);
+    setResetLoading(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: Linking.createURL('/auth/reset-password'),
+      });
+      setErrorMsg(error
+        ? 'تعذر إرسال رابط إعادة التعيين. تحقق من الإنترنت وحاول مرة أخرى.'
+        : 'تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك الإلكتروني.');
+    } catch {
+      setErrorMsg('تعذر إرسال رابط إعادة التعيين. تحقق من الإنترنت وحاول مرة أخرى.');
+    } finally {
+      setResetLoading(false);
+    }
+  };
 
   const handleLogin = async () => {
     if (!emailOrUser.trim() || !password.trim()) {
@@ -73,7 +100,7 @@ const LoginScreen = () => {
         >
           {errorMsg && (
             <View style={styles.errorContainer}>
-              <Ionicons name="alert-circle" size={18} color="#EF4444" />
+              <Ionicons name="alert-circle" size={18} color={colors.danger} />
               <Text style={styles.errorText}>{errorMsg}</Text>
             </View>
           )}
@@ -118,6 +145,17 @@ const LoginScreen = () => {
             <Ionicons name="lock-closed-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
           </View>
 
+          <Pressable
+            onPress={handleForgotPassword}
+            disabled={resetLoading || loading}
+            style={styles.forgotPasswordButton}
+            accessibilityRole="button"
+          >
+            <Text style={styles.forgotPasswordText}>
+              {resetLoading ? 'جارٍ إرسال الرابط…' : 'نسيت كلمة المرور؟'}
+            </Text>
+          </Pressable>
+
           {/* زر تسجيل الدخول */}
           <Pressable
             style={({ pressed }) => [
@@ -139,6 +177,7 @@ const LoginScreen = () => {
           <Pressable
             style={({ pressed }) => [styles.btnSecondary, pressed && { opacity: 0.8 }]}
             onPress={() => router.push('/auth/signup')}
+            disabled={loading || resetLoading}
           >
             <Text style={styles.btnSecondaryText}>إنشاء حساب جديد</Text>
           </Pressable>
@@ -155,10 +194,12 @@ const LoginScreen = () => {
           <Pressable
             style={({ pressed }) => [
               styles.btnGoogle,
+              loading && styles.disabledButton,
               glassStyles.glassPanel,
               pressed && { backgroundColor: colors.surfaceHighlight },
             ]}
             onPress={handleGoogleSignIn}
+            disabled={loading || resetLoading}
           >
             <Ionicons name="logo-google" size={18} color={colors.secondary} />
             <Text style={styles.btnGoogleText}>تسجيل سريع بحساب Google</Text>
@@ -171,6 +212,7 @@ const LoginScreen = () => {
               pressed && { opacity: 0.8 },
             ]}
             onPress={skip}
+            disabled={loading || resetLoading}
           >
             <Text style={styles.btnSkipText}>تخطي، واستخدام التطبيق بدون حساب</Text>
             <Ionicons name="arrow-back" size={16} color={colors.textSecondary} />
@@ -183,7 +225,7 @@ const LoginScreen = () => {
 
 export default LoginScreen;
 
-const styles = StyleSheet.create({
+const createScreenStyles = (colors: Colors) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.background,
@@ -203,7 +245,7 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: 'rgba(16, 217, 160, 0.12)',
+    backgroundColor: colors.primarySurface,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: spacing.md,
@@ -231,17 +273,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row-reverse',
     alignItems: 'center',
     gap: spacing.sm,
-    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    backgroundColor: colors.dangerSurface,
     padding: spacing.md,
     borderRadius: radius.md,
     marginBottom: spacing.md,
     borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.25)',
+    borderColor: colors.dangerBorder,
   },
   errorText: {
     fontFamily: typography.fonts.ui,
     fontSize: 12,
-    color: '#F87171',
+    color: colors.dangerText,
     flex: 1,
     textAlign: 'right',
   },
@@ -255,7 +297,7 @@ const styles = StyleSheet.create({
   inputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    backgroundColor: colors.neutralSurface,
     borderWidth: 1,
     borderColor: colors.surfaceBorder,
     borderRadius: radius.md,
@@ -294,6 +336,19 @@ const styles = StyleSheet.create({
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
     color: colors.background,
+  },
+  forgotPasswordButton: {
+    alignSelf: 'flex-start',
+    paddingVertical: spacing.sm,
+  },
+  forgotPasswordText: {
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.xs,
+    color: colors.primary,
+    textAlign: 'right',
+  },
+  disabledButton: {
+    opacity: 0.6,
   },
   btnSecondary: {
     height: 48,

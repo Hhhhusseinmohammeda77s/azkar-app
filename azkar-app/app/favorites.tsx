@@ -9,10 +9,13 @@ import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { useCustomZekrStore } from '@/store/useCustomZekrStore';
 import { getFavoriteAthkar } from '@/utils/athkarHelpers';
 import { AthkarCard } from '@/components/features/AthkarCard';
-import { colors, spacing, typography } from '@/constants/theme';
+import { spacing, typography, type Colors } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
 import type { ZekrWithProgress } from '@/types/athkar';
 
 export default function FavoritesScreen() {
+  const { colors, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
   const favorites = usePreferenceStore((s) => s.favorites);
   const dailyProgress = useTasbeehStore((s) => s.dailyProgress);
   const customAthkar = useCustomZekrStore((s) => s.customAthkar);
@@ -54,7 +57,7 @@ export default function FavoritesScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createScreenStyles = (colors: Colors) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.background,

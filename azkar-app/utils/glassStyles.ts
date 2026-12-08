@@ -1,21 +1,24 @@
 import { StyleSheet } from 'react-native';
-import { colors, radius } from '@/constants/theme';
+import { colors, radius, type Colors } from '@/constants/theme';
 
-export const glassStyles = StyleSheet.create({
+export const createGlassStyles = (palette: Colors) => StyleSheet.create({
   glassPanel: {
-    backgroundColor: colors.surface,
+    backgroundColor: palette.surface,
     borderWidth: 1,
-    borderColor: colors.surfaceBorder,
+    borderColor: palette.surfaceBorder,
     borderRadius: radius.md,
-    boxShadow: '0px 8px 16px rgba(0, 0, 0, 0.4)',
+    boxShadow: palette.glassShadow,
     elevation: 4,
   },
   glassPanelLg: {
-    backgroundColor: colors.surface,
+    backgroundColor: palette.surface,
     borderWidth: 1,
-    borderColor: colors.surfaceBorder,
+    borderColor: palette.surfaceBorder,
     borderRadius: radius.lg,
-    boxShadow: '0px 12px 24px rgba(0, 0, 0, 0.5)',
+    boxShadow: palette.glassShadowLarge,
     elevation: 6,
   },
 });
+
+// The original dark styles remain available outside React components.
+export const glassStyles = createGlassStyles(colors);

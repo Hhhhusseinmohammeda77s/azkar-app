@@ -10,8 +10,8 @@ import Animated, {
   withSequence,
 } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
-import { colors, spacing, typography, glows } from '@/constants/theme';
-import { glassStyles } from '@/utils/glassStyles';
+import { spacing, typography, type Colors } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { usePreferenceStore } from '@/store/usePreferenceStore';
@@ -98,6 +98,8 @@ const parseZekrText = (text: string, isQuran: boolean): TextSegment[] => {
 
 export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
   ({ zekr, onManage, localFontSize }) => {
+    const { colors, glows, glassStyles, createStyles } = useAppTheme();
+    const styles = createStyles(createScreenStyles);
     const globalFontSize   = useSettingsStore((state) => state.athkarFontSize);
     const textAlignment    = useSettingsStore((state) => state.textAlignment);
     const athkarFontSize   = localFontSize ?? globalFontSize;
@@ -140,27 +142,25 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
       cardScale.value = withSpring(1, { damping: 15 });
     }, [zekr.isCompleted, cardScale]);
 
-    const handleLongPress = useCallback(async () => {
+    const handleLongPress = useCallback(() => {
       if (onManage) {
-        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
         onManage(zekr.id);
       }
     }, [onManage, zekr.id]);
 
-    const handlePress = useCallback(async () => {
+    const handlePress = useCallback(() => {
       if (zekr.isCompleted) return;
 
-      const newCount = zekr.currentCount + 1;
-
-      if (newCount >= targetCount) {
-        await Haptics.notificationAsync(
-          Haptics.NotificationFeedbackType.Success
-        );
-      } else {
-        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      }
-
       incrementCount(zekr.id, targetCount);
+
+      if (zekr.currentCount + 1 >= targetCount) {
+        void Haptics.notificationAsync(
+          Haptics.NotificationFeedbackType.Success
+        ).catch(() => {});
+      } else {
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      }
     }, [zekr.id, zekr.currentCount, zekr.isCompleted, targetCount, incrementCount]);
 
     const handleFavoritePress = useCallback((e: any) => {
@@ -362,7 +362,7 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
 
 AthkarCard.displayName = 'AthkarCard';
 
-const styles = StyleSheet.create({
+const createScreenStyles = (colors: Colors) => StyleSheet.create({
   card: {
     marginBottom: spacing.xl,
     overflow: 'hidden',
@@ -412,7 +412,7 @@ const styles = StyleSheet.create({
     paddingTop: spacing.sm,
     borderTopWidth: 1,
     borderTopColor: colors.surfaceBorder,
-    backgroundColor: 'rgba(0,0,0,0.15)', // slight dark tint for footer
+    backgroundColor: colors.footerTint, // slight tint for footer
   },
   reference: {
     flex: 1,

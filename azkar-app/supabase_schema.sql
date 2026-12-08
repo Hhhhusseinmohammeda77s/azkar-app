@@ -30,7 +30,7 @@ language sql
 security definer
 stable
 as $$
-  select email from public.user_profiles where username = p_username;
+  select email from public.user_profiles where lower(username) = lower(trim(p_username)) limit 1;
 $$;
 
 revoke all on function public.get_email_by_username(text) from public;
@@ -38,8 +38,9 @@ grant execute on function public.get_email_by_username(text) to anon, authentica
 
 create policy "Allow users to update their own profiles" 
   on public.user_profiles 
-  for update 
-  using (auth.uid() = id);
+  for update
+  using (auth.uid() = id)
+  with check (auth.uid() = id);
 
 -- 2. Create user_progress table (for syncing streaks, completions, and progress)
 create table if not exists public.user_progress (
@@ -63,8 +64,9 @@ create policy "Allow users to read their own progress"
 
 create policy "Allow users to modify their own progress" 
   on public.user_progress 
-  for all 
-  using (auth.uid() = id);
+  for all
+  using (auth.uid() = id)
+  with check (auth.uid() = id);
 
 -- 3. Trigger Function: Sync new auth users to profiles & pre-create progress automatically
 create or replace function public.handle_new_user()

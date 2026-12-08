@@ -3,6 +3,7 @@
 
 import { create } from 'zustand';
 import { createMMKV } from 'react-native-mmkv';
+import { loadOwnedValue, saveOwnedValue, removeOwnedValue } from '@/utils/localOwnerStorage';
 
 // ─── MMKV Instance (مستقل عن كل المخازن الأخرى) ──────────────
 const storage = createMMKV({ id: 'streak-storage' });
@@ -17,7 +18,8 @@ const getTodayString = (): string => {
 };
 
 const getDateNDaysAgo = (n: number): string => {
-  const d = new Date(Date.now() - n * 24 * 60 * 60 * 1000);
+  const d = new Date();
+  d.setDate(d.getDate() - n);
   const year = d.getFullYear();
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
@@ -74,6 +76,24 @@ interface DayCompletion {
   sleep: boolean;
 }
 
+interface WeeklyDayStats {
+  date: string;
+  dayLabel: string;
+  completedWards: number;
+  completed: boolean;
+}
+
+interface WeeklyStats {
+  days: WeeklyDayStats[];
+  completedWards: number;
+  completedDays: number;
+  bestDay: WeeklyDayStats | null;
+  previousWeek: {
+    completedWards: number;
+    completedDays: number;
+  } | null;
+}
+
 interface StreakState {
   currentStreak: number;
   longestStreak: number;
@@ -94,6 +114,7 @@ interface StreakState {
     completed: boolean;
   }>;
   getMonthlyCompletionRate: () => number;
+  getWeeklyStats: () => WeeklyStats;
   // استقبال بيانات مدمجة من السحابة مع حفظها في MMKV (setState وحده لا يحفظ)
   hydrateFromCloud: (data: {
     totalAthkarCount: number;
@@ -104,25 +125,15 @@ interface StreakState {
     graceUsedDates: string[];
   }) => void;
   clearStore: () => void;
+  hydrateForOwner: () => void;
 }
 
 // ─── Load from MMKV ───────────────────────────────────────────
-const loadFromStorage = (): Partial<StreakState> => {
-  try {
-    const saved = storage.getString('streakData');
-    if (!saved) return {};
-    return JSON.parse(saved) as Partial<StreakState>;
-  } catch {
-    return {};
-  }
-};
+const loadFromStorage = (): Partial<StreakState> =>
+  loadOwnedValue(storage, 'streakData', {});
 
 const persistToStorage = (data: Partial<StreakState>) => {
-  try {
-    storage.set('streakData', JSON.stringify(data));
-  } catch {
-    // silent fail
-  }
+  saveOwnedValue(storage, 'streakData', data);
 };
 
 // ─── Store ────────────────────────────────────────────────────
@@ -263,6 +274,58 @@ export const useStreakStore = create<StreakState>((set, get) => ({
     return days;
   },
 
+  getWeeklyStats: (): WeeklyStats => {
+    const { completionHistory } = get();
+    const days: WeeklyDayStats[] = [];
+    let completedWards = 0;
+    let completedDays = 0;
+    let bestDay: WeeklyDayStats | null = null;
+
+    // الأيام مرتبة من الأقدم إلى الأحدث؛ عند التعادل يبقى اليوم الأحدث.
+    for (let i = 6; i >= 0; i--) {
+      const date = getDateNDaysAgo(i);
+      const record = completionHistory[date];
+      const wards = Number(record?.morning === true) +
+        Number(record?.evening === true) +
+        Number(record?.sleep === true);
+      const day: WeeklyDayStats = {
+        date,
+        dayLabel: getDayLabel(date),
+        completedWards: wards,
+        completed: record?.morning === true && record?.evening === true,
+      };
+      days.push(day);
+      completedWards += wards;
+      if (day.completed) completedDays++;
+      if (bestDay === null || day.completedWards >= bestDay.completedWards) {
+        bestDay = day;
+      }
+    }
+
+    let previousWards = 0;
+    let previousDays = 0;
+    let hasPreviousWeekData = false;
+    for (let i = 13; i >= 7; i--) {
+      const record = completionHistory[getDateNDaysAgo(i)];
+      if (!record) continue;
+      hasPreviousWeekData = true;
+      previousWards += Number(record.morning === true) +
+        Number(record.evening === true) +
+        Number(record.sleep === true);
+      if (record.morning === true && record.evening === true) previousDays++;
+    }
+
+    return {
+      days,
+      completedWards,
+      completedDays,
+      bestDay,
+      previousWeek: hasPreviousWeekData
+        ? { completedWards: previousWards, completedDays: previousDays }
+        : null,
+    };
+  },
+
   getMonthlyCompletionRate: (): number => {
     const { completionHistory } = get();
     let completedDays = 0;
@@ -284,6 +347,7 @@ export const useStreakStore = create<StreakState>((set, get) => ({
       currentStreak: data.currentStreak,
       longestStreak: data.longestStreak,
       lastCompletedDate: data.lastCompletedDate,
+      totalDaysCompleted: get().totalDaysCompleted,
       completionHistory: pruneHistory({ ...data.completionHistory }),
       graceUsedDates: data.graceUsedDates,
     };
@@ -292,7 +356,7 @@ export const useStreakStore = create<StreakState>((set, get) => ({
   },
 
   clearStore: () => {
-    storage.clearAll();
+    removeOwnedValue(storage, 'streakData');
     set({
       currentStreak: 0,
       longestStreak: 0,
@@ -301,6 +365,19 @@ export const useStreakStore = create<StreakState>((set, get) => ({
       completionHistory: {},
       graceUsedDates: [],
       totalAthkarCount: 0,
+    });
+  },
+
+  hydrateForOwner: () => {
+    const saved = loadFromStorage();
+    set({
+      currentStreak: saved.currentStreak ?? 0,
+      longestStreak: saved.longestStreak ?? 0,
+      lastCompletedDate: saved.lastCompletedDate ?? null,
+      totalDaysCompleted: saved.totalDaysCompleted ?? 0,
+      completionHistory: saved.completionHistory ?? {},
+      graceUsedDates: saved.graceUsedDates ?? [],
+      totalAthkarCount: saved.totalAthkarCount ?? 0,
     });
   },
 }));

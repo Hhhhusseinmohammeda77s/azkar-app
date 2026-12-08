@@ -3,6 +3,8 @@
 // ⚠️ لا تنشئ 135 شاشة منفصلة — استخدم app/athkar/[category].tsx
 // ✅ تم إعادة الهيكلة من 6 مجموعات إلى 9 مجموعات — التغطية 135/135 فئة
 
+import type { Colors } from '@/constants/theme';
+
 export const ATHKAR_GROUPS = [
 
   // ─── 1. الأذكار والأدعية اليومية ────────────────────────────
@@ -11,7 +13,7 @@ export const ATHKAR_GROUPS = [
     title:    'اليومي',
     subtitle: 'الروتين اليومي',
     icon:     'sunny-outline',
-    color:    '#1B4F72',
+    color:    'groupDaily',
     categories: [
       'أذكار الصباح',
       'أذكار المساء',
@@ -34,7 +36,7 @@ export const ATHKAR_GROUPS = [
     title:    'الصلاة والعبادات',
     subtitle: 'شعائر العبادة',
     icon:     'git-branch-outline',
-    color:    '#1E8449',
+    color:    'groupPrayer',
     categories: [
       'الذكر قبل الوضوء',
       'الذكر بعد الفراغ من الوضوء',
@@ -75,7 +77,7 @@ export const ATHKAR_GROUPS = [
     title:    'السفر والتنقل',
     subtitle: 'أذكار الطريق',
     icon:     'airplane-outline',
-    color:    '#1A5276',
+    color:    'groupTravel',
     categories: [
       'دعاء الركوب',
       'دعاء السفر',
@@ -96,7 +98,7 @@ export const ATHKAR_GROUPS = [
     title:    'الشدائد والمحن',
     subtitle: 'عند الضيق والخوف',
     icon:     'shield-outline',
-    color:    '#6C3483',
+    color:    'groupHardships',
     categories: [
       'دعاء الهم والحزن',
       'دعاء الكرب',
@@ -124,7 +126,7 @@ export const ATHKAR_GROUPS = [
     title:    'المرض والرقية',
     subtitle: 'الشفاء والجنائز',
     icon:     'heart-outline',
-    color:    '#922B21',
+    color:    'groupHealth',
     categories: [
       'الدعاء للمريض في عيادته',
       'فضل عيادة المريض',
@@ -151,7 +153,7 @@ export const ATHKAR_GROUPS = [
     title:    'الظواهر الطبيعية',
     subtitle: 'أذكار الكون',
     icon:     'thunderstorm-outline',
-    color:    '#117A65',
+    color:    'groupNature',
     categories: [
       'دعاء الريح',
       'دعاء الرعد',
@@ -171,7 +173,7 @@ export const ATHKAR_GROUPS = [
     title:    'المعاملات الاجتماعية',
     subtitle: 'مع الناس والمناسبات',
     icon:     'people-outline',
-    color:    '#7D6608',
+    color:    'groupSocial',
     categories: [
       'إفشاء السلام',
       'كيف يرد السلام على الكافر إذا سلم',
@@ -200,7 +202,7 @@ export const ATHKAR_GROUPS = [
     title:    'أحوال عارضة',
     subtitle: 'مواقف الحياة المختلفة',
     icon:     'apps-outline',
-    color:    '#4A235A',
+    color:    'groupOccasions',
     categories: [
       'دعاء لبس الثوب الجديد',
       'دعاء دخول السوق',
@@ -227,7 +229,7 @@ export const ATHKAR_GROUPS = [
     title:    'التسبيح والذكر',
     subtitle: 'جوامع الذكر المطلق',
     icon:     'ellipse-outline',
-    color:    '#0E6655',
+    color:    'groupTasbih',
     categories: [
       'الاستغفار والتوبة',
       'التسبيح، التحميد، التهليل، التكبير',

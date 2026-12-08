@@ -11,7 +11,8 @@ import {
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, spacing, radius, typography } from '@/constants/theme';
+import { spacing, radius, typography, type Colors } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
@@ -24,6 +25,8 @@ interface TasbeehCounterProps {
 
 export const TasbeehCounter: React.FC<TasbeehCounterProps> = React.memo(
   ({ zekrId, targetCount, zekrText }) => {
+    const { colors, createStyles } = useAppTheme();
+    const styles = createStyles(createScreenStyles);
     const incrementCount = useTasbeehStore((state) => state.incrementCount);
     const currentCount = useTasbeehStore(
       (state) => state.dailyProgress[zekrId] ?? 0
@@ -39,20 +42,18 @@ export const TasbeehCounter: React.FC<TasbeehCounterProps> = React.memo(
       [currentCount, targetCount]
     );
 
-    const handlePress = useCallback(async () => {
+    const handlePress = useCallback(() => {
       if (isCompleted) return;
 
-      const newCount = currentCount + 1;
-
-      if (newCount >= targetCount) {
-        await Haptics.notificationAsync(
-          Haptics.NotificationFeedbackType.Success
-        );
-      } else {
-        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      }
-
       incrementCount(zekrId, targetCount);
+
+      if (currentCount + 1 >= targetCount) {
+        void Haptics.notificationAsync(
+          Haptics.NotificationFeedbackType.Success
+        ).catch(() => {});
+      } else {
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+      }
     }, [zekrId, currentCount, targetCount, isCompleted, incrementCount]);
 
     const progressColor = isCompleted ? colors.secondary : colors.primary;
@@ -118,7 +119,7 @@ export const TasbeehCounter: React.FC<TasbeehCounterProps> = React.memo(
 
 TasbeehCounter.displayName = 'TasbeehCounter';
 
-const styles = StyleSheet.create({
+const createScreenStyles = (colors: Colors) => StyleSheet.create({
   touchTarget: {
     minHeight: SCREEN_HEIGHT * 0.5,
     backgroundColor: colors.surface,

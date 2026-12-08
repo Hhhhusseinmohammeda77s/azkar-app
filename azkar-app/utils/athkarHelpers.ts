@@ -17,8 +17,13 @@ export const getAthkarByCategory = (category: string): Zekr[] => {
 // ─── توليد ID فريد لكل ذكر ────────────────────────────────────
 
 export const generateZekrId = (category: string, index: number): string => {
-  // يجب أن تطابق صيغة getMergedAthkar (json-category-index) وإلا قرأ التقدم مفاتيح خاطئة
-  return `json-${category}-${index}`;
+  // الفهرس عالمي في مصدر البيانات، كما في getMergedAthkar والبحث.
+  let remaining = index;
+  const globalIndex = (athkarData as Zekr[]).findIndex((zekr) => {
+    if (zekr.category !== category) return false;
+    return remaining-- === 0;
+  });
+  return `json-${category}-${globalIndex >= 0 ? globalIndex : index}`;
 };
 
 // ─── تاريخ اليوم بصيغة YYYY-MM-DD ────────────────────────────
@@ -60,9 +65,9 @@ export const getCategoryCompletionRatio = (
   const athkar = getAthkarByCategory(category);
   if (athkar.length === 0) return 0;
 
-  // ملاحظة: الـ ID يجب أن يطابق صيغة getMergedAthkar وهي json-category-index
+  // ملاحظة: الـ ID يجب أن يطابق getMergedAthkar (الفهرس العالمي في JSON).
   const completed = athkar.filter((_zekr, index) => {
-    const id = `json-${category}-${index}`;
+    const id = generateZekrId(category, index);
     const currentCount = dailyProgress[id] ?? 0;
     const targetCount = _zekr.count > 0 ? _zekr.count : 1;
     return currentCount >= targetCount;
@@ -85,9 +90,9 @@ export const getGroupCompletionRatio = (
   for (const category of categories) {
     const athkar = getAthkarByCategory(category);
     totalAthkar += athkar.length;
-    // ملاحظة: صيغة json-category-index تطابق getMergedAthkar
+    // ملاحظة: صيغة json-category-globalIndex تطابق getMergedAthkar.
     completedAthkar += athkar.filter((_zekr, index) => {
-      const id = `json-${category}-${index}`;
+      const id = generateZekrId(category, index);
       const currentCount = dailyProgress[id] ?? 0;
       const targetCount = _zekr.count > 0 ? _zekr.count : 1;
       return currentCount >= targetCount;

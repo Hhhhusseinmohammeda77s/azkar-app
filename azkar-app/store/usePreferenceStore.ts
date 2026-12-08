@@ -1,28 +1,15 @@
 import { create } from 'zustand';
 import { createMMKV } from 'react-native-mmkv';
+import { loadOwnedValue, saveOwnedValue, removeOwnedValue } from '@/utils/localOwnerStorage';
 import { useCustomZekrStore } from './useCustomZekrStore';
 
 const storage = createMMKV({ id: 'preferences-storage' });
 
-const loadFavorites = (): string[] => {
-  const saved = storage.getString('favorites');
-  if (!saved) return [];
-  try {
-    return JSON.parse(saved) as string[];
-  } catch {
-    return [];
-  }
-};
+const loadFavorites = (): string[] =>
+  loadOwnedValue(storage, 'favorites', []);
 
-const loadCustomOrders = (): Record<string, string[]> => {
-  const saved = storage.getString('customOrders');
-  if (!saved) return {};
-  try {
-    return JSON.parse(saved) as Record<string, string[]>;
-  } catch {
-    return {};
-  }
-};
+const loadCustomOrders = (): Record<string, string[]> =>
+  loadOwnedValue(storage, 'customOrders', {});
 
 interface PreferenceState {
   favorites: string[];
@@ -31,6 +18,8 @@ interface PreferenceState {
   moveZekr: (category: string, id: string, direction: 'up' | 'down', fullListIds: string[]) => void;
   resetCategoryPreferences: (category: string) => void;
   clearStore: () => void;
+  hydrateForOwner: () => void;
+  removeReferencesForIds: (ids: string[]) => void;
 }
 
 export const usePreferenceStore = create<PreferenceState>((set, get) => ({
@@ -43,7 +32,7 @@ export const usePreferenceStore = create<PreferenceState>((set, get) => ({
       ? favorites.filter((fav) => fav !== id)
       : [...favorites, id];
     
-    storage.set('favorites', JSON.stringify(newFavorites));
+    saveOwnedValue(storage, 'favorites', newFavorites);
     set({ favorites: newFavorites });
   },
 
@@ -70,7 +59,7 @@ export const usePreferenceStore = create<PreferenceState>((set, get) => ({
     [newOrder[index], newOrder[newIndex]] = [newOrder[newIndex], newOrder[index]];
 
     const newCustomOrders = { ...customOrders, [category]: newOrder };
-    storage.set('customOrders', JSON.stringify(newCustomOrders));
+    saveOwnedValue(storage, 'customOrders', newCustomOrders);
     set({ customOrders: newCustomOrders });
   },
 
@@ -89,16 +78,35 @@ export const usePreferenceStore = create<PreferenceState>((set, get) => ({
     
     const newFavorites = favorites.filter(favId => !customIdsForCategory.includes(favId));
 
-    storage.set('customOrders', JSON.stringify(newCustomOrders));
-    storage.set('favorites', JSON.stringify(newFavorites));
+    saveOwnedValue(storage, 'customOrders', newCustomOrders);
+    saveOwnedValue(storage, 'favorites', newFavorites);
     set({ customOrders: newCustomOrders, favorites: newFavorites });
   },
   
   clearStore: () => {
-    storage.clearAll();
+    removeOwnedValue(storage, 'favorites');
+    removeOwnedValue(storage, 'customOrders');
     set({
       favorites: [],
       customOrders: {},
     });
+  },
+
+  hydrateForOwner: () => {
+    set({ favorites: loadFavorites(), customOrders: loadCustomOrders() });
+  },
+
+  removeReferencesForIds: (ids) => {
+    const idsToRemove = new Set(ids);
+    const favorites = get().favorites.filter((id) => !idsToRemove.has(id));
+    const customOrders = Object.fromEntries(
+      Object.entries(get().customOrders).map(([category, order]) => [
+        category,
+        order.filter((id) => !idsToRemove.has(id)),
+      ])
+    );
+    saveOwnedValue(storage, 'favorites', favorites);
+    saveOwnedValue(storage, 'customOrders', customOrders);
+    set({ favorites, customOrders });
   }
 }));

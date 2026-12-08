@@ -12,11 +12,13 @@ import Animated, {
   withTiming,
   Easing,
 } from 'react-native-reanimated';
-import { colors, spacing, radius, typography } from '@/constants/theme';
-import { glassStyles } from '@/utils/glassStyles';
+import { spacing, radius, typography, type Colors } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
 import { useStreakStore } from '@/store/useStreakStore';
 
 const StreakWidget = React.memo(() => {
+  const { glassStyles, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
   const currentStreak = useStreakStore((s) => s.currentStreak);
   const longestStreak = useStreakStore((s) => s.longestStreak);
   const completionHistory = useStreakStore((s) => s.completionHistory);
@@ -102,7 +104,7 @@ StreakWidget.displayName = 'StreakWidget';
 
 export { StreakWidget };
 
-const styles = StyleSheet.create({
+const createScreenStyles = (colors: Colors) => StyleSheet.create({
   container: {
     marginHorizontal: spacing.lg,
     marginBottom: spacing.md,

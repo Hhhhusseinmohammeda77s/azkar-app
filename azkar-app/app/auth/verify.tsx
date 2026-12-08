@@ -9,10 +9,12 @@ import {
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown } from 'react-native-reanimated';
-import { colors, spacing, radius, typography } from '@/constants/theme';
-import { glassStyles } from '@/utils/glassStyles';
+import { spacing, radius, typography, type Colors } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
 
 const VerifyScreen = () => {
+  const { colors, glassStyles, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
   const router = useRouter();
 
   return (
@@ -56,7 +58,7 @@ const VerifyScreen = () => {
 
 export default VerifyScreen;
 
-const styles = StyleSheet.create({
+const createScreenStyles = (colors: Colors) => StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     backgroundColor: colors.background,
@@ -77,7 +79,7 @@ const styles = StyleSheet.create({
     width: 90,
     height: 90,
     borderRadius: 45,
-    backgroundColor: 'rgba(244, 185, 66, 0.12)',
+    backgroundColor: colors.secondarySurface,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: spacing.lg,
@@ -101,7 +103,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row-reverse',
     alignItems: 'center',
     gap: spacing.xs,
-    backgroundColor: 'rgba(255,255,255,0.02)',
+    backgroundColor: colors.neutralSurfaceSoft,
     padding: spacing.md,
     borderRadius: radius.md,
     marginBottom: spacing.xl,

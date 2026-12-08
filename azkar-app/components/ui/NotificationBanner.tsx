@@ -5,13 +5,16 @@ import React, { useState, useCallback, useEffect } from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { createMMKV } from 'react-native-mmkv';
-import { colors, spacing, radius, typography } from '@/constants/theme';
+import { spacing, radius, typography, type Colors } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
 import { requestNotificationPermission } from '@/hooks/useNotifications';
 import { useSettingsStore } from '@/store/useSettingsStore';
 
 const bannerStorage = createMMKV({ id: 'banner-storage' });
 
 export const NotificationBanner: React.FC = () => {
+  const { colors, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
   const [isVisible, setIsVisible] = useState(false);
   const [isDismissed, setIsDismissed] = useState(false);
   const rescheduleAllNotifications = useSettingsStore(
@@ -86,7 +89,7 @@ export const NotificationBanner: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const createScreenStyles = (colors: Colors) => StyleSheet.create({
   banner: {
     backgroundColor: colors.surface,
     borderRadius: radius.md,

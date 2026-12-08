@@ -12,9 +12,9 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { colors, spacing, typography, glows } from '@/constants/theme';
+import { spacing, typography } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
 import { ATHKAR_GROUPS } from '@/constants/groups';
-import { glassStyles } from '@/utils/glassStyles';
 import { GroupCard } from '@/components/ui/GroupCard';
 import { NotificationBanner } from '@/components/ui/NotificationBanner';
 import { ProgressRing } from '@/components/ui/ProgressRing';
@@ -23,6 +23,8 @@ import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { getGroupCompletionRatio } from '@/utils/athkarHelpers';
 
 const HomeScreen = () => {
+  const { colors, glows, glassStyles, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
   const router = useRouter();
   const dailyProgress = useTasbeehStore((state) => state.dailyProgress);
 
@@ -52,6 +54,10 @@ const HomeScreen = () => {
     router.push('/settings');
   }, [router]);
 
+  const handleSearchPress = useCallback(() => {
+    router.push('/search');
+  }, [router]);
+
   return (
     <SafeAreaView style={styles.container} edges={['bottom']}>
       <Stack.Screen 
@@ -78,6 +84,19 @@ const HomeScreen = () => {
               >
                 <Ionicons name="bar-chart-outline" size={22} color={colors.primary} />
               </Pressable>
+              <Pressable
+                onPress={handleSearchPress}
+                style={({ pressed }) => [
+                  { padding: spacing.xs },
+                  pressed && { opacity: 0.7 }
+                ]}
+                hitSlop={15}
+                accessible={true}
+                accessibilityLabel="البحث"
+                accessibilityRole="button"
+              >
+                <Ionicons name="search-outline" size={22} color={colors.secondary} />
+              </Pressable>
             </View>
           )
         }}
@@ -89,6 +108,26 @@ const HomeScreen = () => {
       >
         {/* بانر الإشعارات */}
         <NotificationBanner />
+
+        {/* شريط البحث — يفتح شاشة البحث */}
+        <Pressable
+          onPress={handleSearchPress}
+          style={({ pressed }) => [
+            styles.searchBar,
+            glassStyles.glassPanel,
+            pressed && { opacity: 0.85 },
+          ]}
+          accessible={true}
+          accessibilityLabel="ابحث عن ذكر أو فئة"
+          accessibilityRole="button"
+        >
+          <Ionicons
+            name="search-outline"
+            size={20}
+            color={colors.secondary}
+          />
+          <Text style={styles.searchPlaceholder}>ابحث عن ذكر أو فئة…</Text>
+        </Pressable>
 
         {/* مؤشر التقدم الإجمالي */}
         <View style={[styles.overallProgressContainer, glassStyles.glassPanelLg]}>
@@ -151,7 +190,7 @@ const HomeScreen = () => {
 
 export default HomeScreen;
 
-const styles = StyleSheet.create({
+const createScreenStyles = (colors: ReturnType<typeof useAppTheme>['colors']) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.background,
@@ -187,6 +226,23 @@ const styles = StyleSheet.create({
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.sm,
     lineHeight: typography.sizes.sm * typography.lineHeights.ui,
+    color: colors.textSecondary,
+    textAlign: 'right',
+  },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+    marginHorizontal: spacing.lg,
+    marginBottom: spacing.md,
+    gap: spacing.sm,
+  },
+  searchPlaceholder: {
+    flex: 1,
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.base,
+    lineHeight: typography.sizes.base * typography.lineHeights.ui,
     color: colors.textSecondary,
     textAlign: 'right',
   },

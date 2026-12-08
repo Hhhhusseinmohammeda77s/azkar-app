@@ -4,6 +4,10 @@
 import { create } from 'zustand';
 import { createMMKV } from 'react-native-mmkv';
 import type { Zekr } from '@/types/athkar';
+import { useTasbeehStore } from './useTasbeehStore';
+import { usePreferenceStore } from './usePreferenceStore';
+
+import { loadOwnedValue, saveOwnedValue, removeOwnedValue } from '@/utils/localOwnerStorage';
 
 // ─── MMKV Instance ────────────────────────────────────────────
 const storage = createMMKV({ id: 'custom-zekr-storage' });
@@ -32,21 +36,26 @@ export interface CustomZekrState {
   setLocalFontSize: (id: string, size: number) => void;
   resetCategoryCustomizations: (category: string) => void;
   clearStore: () => void;
+  hydrateForOwner: () => void;
 }
 
 // ─── Helpers — Load from MMKV ─────────────────────────────────
 
-const load = <T>(key: string, fallback: T): T => {
-  const saved = storage.getString(key);
-  if (!saved) return fallback;
-  try { return JSON.parse(saved) as T; } catch { return fallback; }
-};
+const load = <T>(key: string, fallback: T): T =>
+  loadOwnedValue(storage, key, fallback);
 
 const save = (key: string, value: unknown) =>
-  storage.set(key, JSON.stringify(value));
+  saveOwnedValue(storage, key, value);
+
+const removeProgressForIds = (ids: string[]) => {
+  useTasbeehStore.getState().removeProgressForIds(ids);
+};
+
+const removeReferencesForIds = (ids: string[]) => {
+  usePreferenceStore.getState().removeReferencesForIds(ids);
+};
 
 // ─── Store ────────────────────────────────────────────────────
-
 export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
   customAthkar:      load<Record<string, Zekr>>('customAthkar', {}),
   editedAthkar:      load<Record<string, Partial<Zekr>>>('editedAthkar', {}),
@@ -78,17 +87,23 @@ export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
   },
 
   deleteZekr: (id) => {
+    const localFontOverrides = { ...get().localFontOverrides };
+    delete localFontOverrides[id];
+    save('localFontOverrides', localFontOverrides);
+    removeReferencesForIds([id]);
+    removeProgressForIds([id]);
+
     if (id.startsWith('custom-')) {
       // حذف فعلي للأذكار المخصصة
       const updated = { ...get().customAthkar };
       delete updated[id];
       save('customAthkar', updated);
-      set({ customAthkar: updated });
+      set({ customAthkar: updated, localFontOverrides });
     } else {
       // إخفاء الأذكار الأصلية
       const updated = { ...get().deletedAthkar, [id]: true };
       save('deletedAthkar', updated);
-      set({ deletedAthkar: updated });
+      set({ deletedAthkar: updated, localFontOverrides });
     }
   },
 
@@ -100,7 +115,7 @@ export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
   },
 
   restoreAllDeleted: () => {
-    storage.remove('deletedAthkar');
+    removeOwnedValue(storage, 'deletedAthkar');
     set({ deletedAthkar: {} });
   },
 
@@ -142,6 +157,17 @@ export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
       }
     });
 
+    removeReferencesForIds([
+      ...Object.keys(get().editedAthkar).filter((id) => id.startsWith(jsonPrefix)),
+      ...Object.keys(get().deletedAthkar).filter((id) => id.startsWith(jsonPrefix)),
+      ...customIdsToDelete,
+    ]);
+    removeProgressForIds([
+      ...Object.keys(get().editedAthkar).filter((id) => id.startsWith(jsonPrefix)),
+      ...Object.keys(get().deletedAthkar).filter((id) => id.startsWith(jsonPrefix)),
+      ...customIdsToDelete,
+    ]);
+
     save('customAthkar', customAthkar);
     save('editedAthkar', editedAthkar);
     save('deletedAthkar', deletedAthkar);
@@ -156,12 +182,35 @@ export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
   },
 
   clearStore: () => {
-    storage.clearAll();
+    removeReferencesForIds([
+      ...Object.keys(get().customAthkar),
+      ...Object.keys(get().editedAthkar),
+      ...Object.keys(get().deletedAthkar),
+      ...Object.keys(get().localFontOverrides),
+    ]);
+    removeProgressForIds([
+      ...Object.keys(get().customAthkar),
+      ...Object.keys(get().editedAthkar),
+      ...Object.keys(get().deletedAthkar),
+      ...Object.keys(get().localFontOverrides),
+    ]);
+    ['customAthkar', 'editedAthkar', 'deletedAthkar', 'localFontOverrides'].forEach((key) =>
+      removeOwnedValue(storage, key)
+    );
     set({
       customAthkar: {},
       editedAthkar: {},
       deletedAthkar: {},
       localFontOverrides: {},
+    });
+  },
+
+  hydrateForOwner: () => {
+    set({
+      customAthkar: load('customAthkar', {}),
+      editedAthkar: load('editedAthkar', {}),
+      deletedAthkar: load('deletedAthkar', {}),
+      localFontOverrides: load('localFontOverrides', {}),
     });
   },
 }));

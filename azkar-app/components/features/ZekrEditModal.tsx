@@ -14,7 +14,8 @@ import {
   Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, spacing, typography, radius } from '@/constants/theme';
+import { spacing, typography, radius, type Colors } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
 
 interface ZekrEditModalProps {
   visible: boolean;
@@ -35,6 +36,8 @@ interface ZekrEditModalProps {
 }
 
 export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
+  const { colors, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
   // تحديد وضع المودال: إضافة أو تعديل
   // إضافة = ليس وضع تعديل ولا توجد بيانات أولية (قبل الإصلاح كان editMode=false يجعلها تعديلاً دائماً)
   const isAddMode = !props.editMode && !props.initialData;
@@ -55,10 +58,10 @@ export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
       setReference(sourceData?.reference   ?? '');
       setCount(String(sourceData?.count    ?? 1));
     }
-  }, [props.visible, props.initialData, props.zekr]);
+  }, [props.visible, sourceData]);
 
   const handleSave = () => {
-    if (!zekrText.trim()) return;
+    if (!props.visible || !zekrText.trim()) return;
     props.onSave({
       zekr:        zekrText.trim(),
       description: description.trim(),
@@ -147,9 +150,10 @@ export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
             {/* زر الحفظ */}
             <Pressable
               onPress={handleSave}
+              disabled={!zekrText.trim()}
               style={({ pressed }) => [
                 styles.saveBtn,
-                pressed && { opacity: 0.8 },
+                !zekrText.trim() && styles.saveBtnDisabled,
               ]}
             >
               <Text style={styles.saveBtnText}>
@@ -163,18 +167,18 @@ export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
   );
 };
 
-const styles = StyleSheet.create({
+const createScreenStyles = (colors: Colors) => StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.75)',
+    backgroundColor: colors.overlay,
     justifyContent: 'flex-end',
   },
   container: {
-    backgroundColor: 'rgba(15, 23, 42, 0.98)',
+    backgroundColor: colors.modalBackground,
     borderTopLeftRadius:  radius.xl,
     borderTopRightRadius: radius.xl,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: colors.neutralBorder,
     maxHeight: '92%',
   },
   header: {
@@ -185,7 +189,7 @@ const styles = StyleSheet.create({
     paddingTop: spacing.lg,
     paddingBottom: spacing.md,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.08)',
+    borderBottomColor: colors.neutralDivider,
   },
   headerTitle: {
     flex: 1,
@@ -210,9 +214,9 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
   },
   input: {
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: colors.inputSurface,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
+    borderColor: colors.surfaceBorder,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
@@ -242,9 +246,12 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
     alignItems: 'center',
   },
+  saveBtnDisabled: {
+    opacity: 0.5,
+  },
   saveBtnText: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
-    color: '#04080F',
+    color: colors.onAccent,
   },
 });

@@ -7,7 +7,8 @@ import {
   NotificationSettings,
   DEFAULT_NOTIFICATION_SETTINGS,
 } from '@/types/athkar';
-import { scheduleAllNotifications, cancelAllNotifications } from '@/hooks/useNotifications';
+import { scheduleAllNotifications, hasNotificationPermission, cancelAllNotifications } from '@/hooks/useNotifications';
+import type { ThemeMode } from '@/constants/theme';
 
 // ─── MMKV Instance (v4 API) ───────────────────────────────────
 
@@ -41,10 +42,16 @@ const loadTextAlignment = (): 'right' | 'justify' => {
 
 // ─── Interface ────────────────────────────────────────────────
 
+const loadThemeMode = (): ThemeMode => {
+  const saved = storage.getString('themeMode');
+  return saved === 'light' ? 'light' : 'dark';
+};
+
 interface SettingsState {
   notifications: NotificationSettings;
   athkarFontSize: number;
   textAlignment: 'right' | 'justify';
+  themeMode: ThemeMode;
   updateNotificationSetting: (
     key: keyof NotificationSettings,
     value: boolean | number
@@ -52,7 +59,9 @@ interface SettingsState {
   rescheduleAllNotifications: () => Promise<void>;
   setAthkarFontSize: (size: number) => void;
   setTextAlignment: (alignment: 'right' | 'justify') => void;
+  setThemeMode: (mode: ThemeMode) => void;
   clearStore: () => Promise<void>;
+  reconcileNotificationPermission: () => Promise<boolean>;
 }
 
 // ─── Store ────────────────────────────────────────────────────
@@ -61,6 +70,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   notifications:  loadNotificationSettings(),
   athkarFontSize: loadFontSize(),
   textAlignment:  loadTextAlignment(),
+  themeMode:      loadThemeMode(),
 
   updateNotificationSetting: (
     key: keyof NotificationSettings,
@@ -75,6 +85,21 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     await scheduleAllNotifications(get().notifications);
   },
 
+  reconcileNotificationPermission: async () => {
+    const granted = await hasNotificationPermission();
+    if (granted) return true;
+    const updated = Object.fromEntries(
+      Object.entries(get().notifications).map(([key, value]) => [
+        key,
+        key.endsWith('Enabled') ? false : value,
+      ])
+    ) as NotificationSettings;
+    storage.set('notificationSettings', JSON.stringify(updated));
+    set({ notifications: updated });
+    await cancelAllNotifications();
+    return false;
+  },
+
   setAthkarFontSize: (size: number) => {
     storage.set('athkarFontSize', size);
     set({ athkarFontSize: size });
@@ -85,12 +110,18 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ textAlignment: alignment });
   },
 
+  setThemeMode: (mode: ThemeMode) => {
+    storage.set('themeMode', mode);
+    set({ themeMode: mode });
+  },
+
   clearStore: async () => {
     storage.clearAll();
     set({
       notifications: DEFAULT_NOTIFICATION_SETTINGS,
       athkarFontSize: 24,
       textAlignment: 'right',
+      themeMode: 'dark',
     });
     await scheduleAllNotifications(DEFAULT_NOTIFICATION_SETTINGS);
   },

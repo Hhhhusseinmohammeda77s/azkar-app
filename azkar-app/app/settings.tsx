@@ -7,16 +7,18 @@ import Slider from '@react-native-community/slider';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { useSharedValue, useAnimatedStyle, withTiming, interpolateColor } from 'react-native-reanimated';
-import { colors, spacing, radius, typography, glows } from '@/constants/theme';
-import { glassStyles } from '@/utils/glassStyles';
+import { spacing, radius, typography, type Colors } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { useCustomZekrStore } from '@/store/useCustomZekrStore';
 import { usePreferenceStore } from '@/store/usePreferenceStore';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { useStreakStore } from '@/store/useStreakStore';
-import { requestNotificationPermission } from '@/hooks/useNotifications';
+import { requestNotificationPermission, cancelAllNotifications } from '@/hooks/useNotifications';
 import type { NotificationSettings } from '@/types/athkar';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useUpdates } from '@/hooks/useUpdates';
+import UpdateCheckRow from '@/components/ui/UpdateCheckRow';
 
 // ─── مكون اختيار الوقت ──────────────────────────
 interface TimePickerInputProps {
@@ -28,6 +30,8 @@ interface TimePickerInputProps {
 
 const TimePickerInput: React.FC<TimePickerInputProps> = React.memo(
   ({ hour, minute, onChangeTime, enabled }) => {
+    const { colors, createStyles } = useAppTheme();
+    const styles = createStyles(createScreenStyles);
     const isPm = hour >= 12;
     const h12 = hour % 12 === 0 ? 12 : hour % 12;
     const formattedTime = `${String(h12).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
@@ -111,6 +115,8 @@ interface NotificationRowProps {
 
 const NotificationRow: React.FC<NotificationRowProps> = React.memo(
   ({ title, icon, enabledKey, hourKey, minuteKey }) => {
+    const { colors, glassStyles, createStyles } = useAppTheme();
+    const styles = createStyles(createScreenStyles);
     const notifications = useSettingsStore((s) => s.notifications);
     const updateSetting = useSettingsStore((s) => s.updateNotificationSetting);
     const reschedule = useSettingsStore((s) => s.rescheduleAllNotifications);
@@ -124,6 +130,8 @@ const NotificationRow: React.FC<NotificationRowProps> = React.memo(
       if (value) {
         const granted = await requestNotificationPermission();
         if (!granted) {
+          updateSetting(enabledKey, false);
+          await cancelAllNotifications();
           Alert.alert('تنبيه', 'يرجى تفعيل صلاحية الإشعارات من إعدادات الجهاز');
           updateSetting(enabledKey, false);
           return;
@@ -149,7 +157,7 @@ const NotificationRow: React.FC<NotificationRowProps> = React.memo(
           <Switch
             value={isEnabled}
             onValueChange={handleToggle}
-            trackColor={{ false: 'rgba(255,255,255,0.1)', true: colors.primary }}
+            trackColor={{ false: colors.track, true: colors.primary }}
             thumbColor={colors.textPrimary}
             style={styles.switchControl}
           />
@@ -162,6 +170,8 @@ NotificationRow.displayName = 'NotificationRow';
 
 // ─── زر الخط المتحرك ─────────────────────────────────────────
 const FontPill = ({ size, currentSize, onPress }: { size: number, currentSize: number, onPress: () => void }) => {
+  const { colors, glows, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
   const isActive = currentSize === size;
   const progress = useSharedValue(isActive ? 1 : 0);
 
@@ -215,6 +225,8 @@ const AlignmentPill = ({
   isActive: boolean;
   onPress: () => void;
 }) => {
+  const { colors, glows, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
   const progress = useSharedValue(isActive ? 1 : 0);
 
   useEffect(() => {
@@ -230,7 +242,7 @@ const AlignmentPill = ({
     const borderColor = interpolateColor(
       progress.value,
       [0, 1],
-      ['rgba(255,255,255,0.1)', colors.primary]
+      [colors.track, colors.primary]
     );
     return {
       backgroundColor,
@@ -260,6 +272,10 @@ const AlignmentPill = ({
 
 // ─── الشاشة الرئيسية ─────────────────────────────────────────
 const SettingsScreen = () => {
+  const { colors, glassStyles, glows, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  const themeMode = useSettingsStore((s) => s.themeMode);
+  const setThemeMode = useSettingsStore((s) => s.setThemeMode);
   const athkarFontSize   = useSettingsStore((s) => s.athkarFontSize);
   const setFontSize      = useSettingsStore((s) => s.setAthkarFontSize);
   const textAlignment    = useSettingsStore((s) => s.textAlignment);
@@ -269,7 +285,23 @@ const SettingsScreen = () => {
   const user = useAuthStore((s) => s.user);
   const signOut = useAuthStore((s) => s.signOut);
   const resetSkip = useAuthStore((s) => s.resetSkip);
+  const retrySync = useAuthStore((s) => s.retrySync);
   const authLoading = useAuthStore((s) => s.loading);
+  const syncStatus = useAuthStore((s) => s.syncStatus);
+  const syncError = useAuthStore((s) => s.syncError);
+
+  const { status: updateStatus, checkForUpdates } = useUpdates();
+  const [permissionWarning, setPermissionWarning] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    const reconcile = async () => {
+      const granted = await useSettingsStore.getState().reconcileNotificationPermission();
+      if (!mounted) return;
+      setPermissionWarning(!granted);
+    };
+    void reconcile();
+    return () => { mounted = false; };
+  }, []);
 
   const handleLogout = useCallback(async () => {
     if (Platform.OS === 'web') {
@@ -341,7 +373,7 @@ const SettingsScreen = () => {
 
   return (
     <SafeAreaView style={styles.container} edges={['bottom']}>
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         {/* قسم الحساب والأمان */}
         <Text style={styles.sectionTitle}>الحساب والأمان</Text>
         {user ? (
@@ -358,10 +390,22 @@ const SettingsScreen = () => {
               </View>
             </View>
             <View style={styles.badgeRow}>
-              <View style={[styles.badge, { borderColor: 'rgba(16, 217, 160, 0.2)' }]}>
-                <Ionicons name="cloud-done-outline" size={14} color={colors.primary} style={{ marginLeft: 4 }} />
-                <Text style={[styles.badgeText, { color: colors.primary }]}>المزامنة السحابية نشطة</Text>
+              <View style={[styles.badge, { borderColor: colors.primarySoftBorder }]}>
+                <Ionicons
+                  name={syncStatus === 'synced' ? 'cloud-done-outline' : syncStatus === 'syncing' ? 'sync-outline' : 'cloud-offline-outline'}
+                  size={14}
+                  color={syncStatus === 'offline' ? colors.secondary : colors.primary}
+                  style={{ marginLeft: 4 }}
+                />
+                <Text style={[styles.badgeText, { color: syncStatus === 'offline' ? colors.secondary : colors.primary }]}>
+                  {syncStatus === 'synced' ? 'تمت المزامنة السحابية' : syncStatus === 'syncing' ? 'جارٍ رفع البيانات…' : 'المزامنة غير متاحة — محفوظ محلياً'}
+                </Text>
               </View>
+              {syncError && (
+                <Pressable onPress={retrySync} accessibilityRole="button">
+                  <Text style={styles.syncRetryText}>{syncError} اضغط لإعادة المحاولة.</Text>
+                </Pressable>
+              )}
             </View>
             <Pressable
               style={({ pressed }) => [
@@ -373,10 +417,10 @@ const SettingsScreen = () => {
               disabled={authLoading}
             >
               {authLoading ? (
-                <ActivityIndicator size="small" color="#EF4444" />
+                <ActivityIndicator size="small" color={colors.danger} />
               ) : (
                 <>
-                  <Ionicons name="log-out-outline" size={18} color="#EF4444" style={{ marginLeft: 6 }} />
+                  <Ionicons name="log-out-outline" size={18} color={colors.danger} style={{ marginLeft: 6 }} />
                   <Text style={styles.logoutButtonText}>تسجيل الخروج</Text>
                 </>
               )}
@@ -385,7 +429,7 @@ const SettingsScreen = () => {
         ) : (
           <View style={[glassStyles.glassPanel, styles.guestCard]}>
             <View style={styles.accountHeader}>
-              <View style={[styles.avatarCircle, { backgroundColor: 'rgba(244, 185, 66, 0.12)' }]}>
+              <View style={[styles.avatarCircle, { backgroundColor: colors.secondarySurface }]}>
                 <Ionicons name="cloud-offline-outline" size={24} color={colors.secondary} />
               </View>
               <View style={styles.accountInfo}>
@@ -412,6 +456,9 @@ const SettingsScreen = () => {
 
         {/* قسم الإشعارات */}
         <Text style={styles.sectionTitle}>الإشعارات</Text>
+        {permissionWarning && (
+          <Text style={styles.permissionWarning}>صلاحية الإشعارات غير مفعّلة من إعدادات الجهاز. فعّلها ثم أعد تشغيل التذكير.</Text>
+        )}
         <NotificationRow title="أذكار الصباح" icon="sunny-outline" enabledKey="morningEnabled" hourKey="morningHour" minuteKey="morningMinute" />
         <NotificationRow title="أذكار المساء" icon="partly-sunny-outline" enabledKey="eveningEnabled" hourKey="eveningHour" minuteKey="eveningMinute" />
         <NotificationRow title="أذكار النوم" icon="moon-outline" enabledKey="sleepEnabled" hourKey="sleepHour" minuteKey="sleepMinute" />
@@ -463,11 +510,26 @@ const SettingsScreen = () => {
           </Text>
         </View>
 
+        {/* قسم المظهر */}
+        <Text style={styles.sectionTitle}>المظهر</Text>
+        <View style={styles.alignmentRow}>
+          <AlignmentPill
+            title="داكن"
+            isActive={themeMode === 'dark'}
+            onPress={() => setThemeMode('dark')}
+          />
+          <AlignmentPill
+            title="فاتح"
+            isActive={themeMode === 'light'}
+            onPress={() => setThemeMode('light')}
+          />
+        </View>
+
         {/* ─── قسم استعادة الأذكار المحذوفة — يظهر فقط إذا فيه محذوفات ─── */}
         {deletedCount > 0 && (
           <View style={[glassStyles.glassPanel, styles.restoreSection]}>
             <View style={styles.restoreHeader}>
-              <Ionicons name="trash-outline" size={18} color="#F87171" style={{ marginLeft: spacing.sm }} />
+              <Ionicons name="trash-outline" size={18} color={colors.dangerText} style={{ marginLeft: spacing.sm }} />
               <Text style={styles.restoreSectionTitle}>إدارة الأذكار المحذوفة</Text>
             </View>
             <Text style={styles.restoreCountText}>
@@ -486,11 +548,15 @@ const SettingsScreen = () => {
           </View>
         )}
 
+        {/* قسم التحديثات الهوائية */}
+        <Text style={styles.sectionTitle}>تحديثات التطبيق</Text>
+        <UpdateCheckRow status={updateStatus} onPress={checkForUpdates} />
+
         {/* قسم إعادة ضبط التطبيق بالكامل */}
         <Text style={styles.sectionTitle}>إعادة ضبط التطبيق</Text>
         <View style={[glassStyles.glassPanel, styles.resetSection]}>
           <View style={styles.restoreHeader}>
-            <Ionicons name="warning-outline" size={18} color="#EF4444" style={{ marginLeft: spacing.sm }} />
+            <Ionicons name="warning-outline" size={18} color={colors.danger} style={{ marginLeft: spacing.sm }} />
             <Text style={styles.resetSectionTitle}>تهيئة التطبيق بالكامل</Text>
           </View>
           <Text style={styles.restoreCountText}>
@@ -503,7 +569,7 @@ const SettingsScreen = () => {
             accessibilityLabel="تهيئة التطبيق بالكامل"
             accessibilityRole="button"
           >
-            <Ionicons name="trash-bin-outline" size={18} color="#FFF" style={{ marginLeft: spacing.sm }} />
+            <Ionicons name="trash-bin-outline" size={18} color={colors.white} style={{ marginLeft: spacing.sm }} />
             <Text style={styles.resetButtonText}>إعادة تعيين كافة البيانات</Text>
           </Pressable>
         </View>
@@ -514,12 +580,20 @@ const SettingsScreen = () => {
 
 export default SettingsScreen;
 
-const styles = StyleSheet.create({
+const createScreenStyles = (colors: Colors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   scrollContent: { padding: spacing.lg, paddingBottom: spacing.xl },
   sectionTitle: {
     fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm,
     color: colors.textSecondary, textAlign: 'right', marginBottom: spacing.sm, marginTop: spacing.lg,
+  },
+  permissionWarning: {
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.xs,
+    color: colors.secondary,
+    textAlign: 'right',
+    lineHeight: typography.sizes.xs * typography.lineHeights.ui,
+    marginBottom: spacing.sm,
   },
   notificationRow: {
     flexDirection: 'row-reverse', 
@@ -574,10 +648,10 @@ const styles = StyleSheet.create({
     borderColor: colors.surfaceBorder,
   },
   ampmButtonAm: {
-    borderColor: 'rgba(16, 217, 160, 0.3)', // صبابة خفيفة باللون الأخضر الأساسي
+    borderColor: colors.primaryBorder, // صبابة خفيفة باللون الأخضر الأساسي
   },
   ampmButtonPm: {
-    borderColor: 'rgba(244, 185, 66, 0.3)', // صبابة خفيفة باللون الذهبي
+    borderColor: colors.secondaryBorder, // صبابة خفيفة باللون الذهبي
   },
   ampmButtonDisabled: {
     opacity: 0.4,
@@ -631,7 +705,7 @@ const styles = StyleSheet.create({
   restoreSection: {
     marginTop: spacing.xl,
     padding: spacing.md,
-    borderColor: 'rgba(248, 113, 113, 0.2)', // أحمر خفيف
+    borderColor: colors.dangerTextBorder, // أحمر خفيف
   },
   restoreHeader: {
     flexDirection: 'row-reverse',
@@ -641,7 +715,7 @@ const styles = StyleSheet.create({
   restoreSectionTitle: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
-    color: '#F87171',
+    color: colors.dangerText,
     textAlign: 'right',
   },
   restoreCountText: {
@@ -680,19 +754,19 @@ const styles = StyleSheet.create({
   resetSection: {
     marginTop: spacing.xl,
     padding: spacing.md,
-    borderColor: 'rgba(239, 68, 68, 0.2)', // أحمر خفيف
+    borderColor: colors.dangerSoftBorder, // أحمر خفيف
   },
   resetSectionTitle: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
-    color: '#EF4444',
+    color: colors.danger,
     textAlign: 'right',
   },
   resetButton: {
     flexDirection: 'row-reverse',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#EF4444',
+    backgroundColor: colors.danger,
     borderRadius: radius.md,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
@@ -700,7 +774,7 @@ const styles = StyleSheet.create({
   resetButtonText: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
-    color: '#FFF',
+    color: colors.white,
     textAlign: 'right',
   },
   accountCard: {
@@ -710,7 +784,7 @@ const styles = StyleSheet.create({
   guestCard: {
     padding: spacing.md,
     marginBottom: spacing.md,
-    borderColor: 'rgba(244, 185, 66, 0.2)',
+    borderColor: colors.secondarySoftBorder,
   },
   accountHeader: {
     flexDirection: 'row-reverse',
@@ -721,7 +795,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: 'rgba(16, 217, 160, 0.12)',
+    backgroundColor: colors.primarySurface,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -769,21 +843,27 @@ const styles = StyleSheet.create({
     fontFamily: typography.fonts.ui,
     fontSize: 10,
   },
+  syncRetryText: {
+    fontFamily: typography.fonts.ui,
+    fontSize: 12,
+    color: colors.dangerText,
+    textAlign: 'right',
+  },
   logoutButton: {
     flexDirection: 'row-reverse',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.25)',
+    borderColor: colors.dangerBorder,
     borderRadius: radius.md,
     paddingVertical: spacing.sm,
     marginTop: spacing.md,
-    backgroundColor: 'rgba(239, 68, 68, 0.05)',
+    backgroundColor: colors.dangerSurface,
   },
   logoutButtonText: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.sm,
-    color: '#EF4444',
+    color: colors.danger,
   },
   loginLinkButton: {
     flexDirection: 'row-reverse',

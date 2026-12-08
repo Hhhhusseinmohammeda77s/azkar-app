@@ -6,8 +6,8 @@ import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import Animated, { FadeInDown } from 'react-native-reanimated';
-import { colors, spacing, typography } from '@/constants/theme';
-import { glassStyles } from '@/utils/glassStyles';
+import { spacing, typography, type Colors } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
 import type { GroupId } from '@/constants/groups';
 
 interface GroupCardProps {
@@ -23,6 +23,8 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export const GroupCard: React.FC<GroupCardProps> = React.memo(
   ({ id, title, icon, categoryCount, progress, index }) => {
+    const { colors, glassStyles, createStyles } = useAppTheme();
+    const styles = createStyles(createScreenStyles);
     const router = useRouter();
 
     const handlePress = useCallback(() => {
@@ -75,7 +77,7 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(
 
 GroupCard.displayName = 'GroupCard';
 
-const styles = StyleSheet.create({
+const createScreenStyles = (colors: Colors) => StyleSheet.create({
   card: {
     width: '48%',
     minHeight: 130,
@@ -95,7 +97,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(16, 217, 160, 0.15)', // colors.primary at 15% opacity
+    backgroundColor: colors.primarySurfaceStrong, // colors.primary at 15% opacity
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: spacing.sm,
@@ -115,7 +117,7 @@ const styles = StyleSheet.create({
   },
   progressTrack: {
     height: 3,
-    backgroundColor: 'rgba(255,255,255,0.05)',
+    backgroundColor: colors.neutralSurfaceStrong,
     width: '100%',
     position: 'absolute',
     bottom: 0,

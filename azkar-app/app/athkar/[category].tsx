@@ -1,12 +1,13 @@
 // app/athkar/[category].tsx
 import React, { useMemo, useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, Share, Alert, Pressable, Platform, Modal } from 'react-native';
-import { useLocalSearchParams, useNavigation } from 'expo-router';
+import { View, Text, StyleSheet, Share, Alert, Pressable, Platform } from 'react-native';
+import { useLocalSearchParams, useNavigation, useRouter, useFocusEffect } from 'expo-router';
 import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import BottomSheet, { BottomSheetView } from '@gorhom/bottom-sheet';
-import { colors, spacing, radius, typography } from '@/constants/theme';
+import { spacing, radius, typography, type Colors } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
 import { AthkarCard } from '@/components/features/AthkarCard';
 import { ZekrEditModal } from '@/components/features/ZekrEditModal';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
@@ -19,8 +20,12 @@ import type { ZekrWithProgress } from '@/types/athkar';
 const FONT_SIZES = [20, 24, 28, 32, 36];
 
 const AthkarScreen = () => {
+  const { colors, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
   const { category } = useLocalSearchParams<{ category: string }>();
   const navigation   = useNavigation();
+  const router = useRouter();
+  const goHome = useCallback(() => router.replace('/'), [router]);
   const dailyProgress = useTasbeehStore((state) => state.dailyProgress);
 
   const customAthkar      = useCustomZekrStore((s) => s.customAthkar);
@@ -40,19 +45,28 @@ const AthkarScreen = () => {
   // مفتاح آخر إتمام سُجِّل للسلسلة (فئة + يوم) — يمنع التكرار ويتجدد بتغيّر الفئة أو اليوم
   const [markedKey, setMarkedKey] = useState<string | null>(null);
   const markCategoryComplete = useStreakStore((s) => s.markCategoryComplete);
-  const addToTotalCount = useStreakStore((s) => s.addToTotalCount);
   // بيانات الذكر المحفوظة للتعديل — نحفظها قبل إغلاق الـ Bottom Sheet
   const [editingZekrData, setEditingZekrData] = useState<{
-    id: string; zekr: string; description: string; reference: string;
+    id: string; zekr: string; description: string; reference: string; count: number;
   } | null>(null);
 
   const bottomSheetRef = useRef<BottomSheet>(null);
   const snapPoints = useMemo(() => ['48%'], []);
 
-  const decodedCategory = useMemo(
-    () => decodeURIComponent(category ?? ''),
-    [category]
-  );
+  const checkAndResetIfNewDay = useTasbeehStore((s) => s.checkAndResetIfNewDay);
+  useFocusEffect(useCallback(() => {
+    checkAndResetIfNewDay();
+  }, [checkAndResetIfNewDay]));
+
+  const decodedCategory = useMemo(() => {
+    const routeCategory = Array.isArray(category) ? category[0] : category;
+    if (!routeCategory) return '';
+    try {
+      return decodeURIComponent(routeCategory);
+    } catch {
+      return routeCategory;
+    }
+  }, [category]);
 
   useEffect(() => {
     if (decodedCategory) {
@@ -125,7 +139,11 @@ const AthkarScreen = () => {
       '📿 من تطبيق أذكار المسلم',
     ].filter(Boolean).join('\n');
 
-    await Share.share({ message });
+    try {
+      await Share.share({ message });
+    } catch {
+      Alert.alert('تعذرت المشاركة', 'حاول مرة أخرى.');
+    }
   }, [selectedZekrId, athkarList, closeSheet]);
 
   // ─── فتح التعديل ──────────────────────────────────────────
@@ -137,6 +155,7 @@ const AthkarScreen = () => {
       zekr:        zekr.zekr,
       description: zekr.description ?? '',
       reference:   zekr.reference   ?? '',
+      count:       zekr.count,
     });
     setIsAddMode(false);
     setEditModalVisible(true);
@@ -243,12 +262,54 @@ const AthkarScreen = () => {
 
   const keyExtractor = useCallback((item: ZekrWithProgress) => item.id, []);
 
+  const categoryControls = (
+    <View style={styles.headerRow}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+        <Pressable
+          onPress={() => { setIsAddMode(true); setSelectedZekrId(null); setEditModalVisible(true); }}
+          style={({ pressed }) => [styles.addBtn, pressed && { opacity: 0.7 }]}
+          accessibilityLabel="إضافة ذكر جديد"
+        >
+          <Ionicons name="add-circle-outline" size={28} color={colors.primary} />
+        </Pressable>
+        <Pressable
+          onPress={handleResetCategoryCustomizations}
+          style={({ pressed }) => [styles.addBtn, pressed && { opacity: 0.7 }]}
+          accessibilityLabel="استعادة الافتراضي للفئة"
+        >
+          <Ionicons name="refresh-outline" size={26} color={colors.textSecondary} />
+        </Pressable>
+      </View>
+      <Text style={styles.progressText}>
+        {completedCount} / {athkarList.length} مكتمل
+      </Text>
+    </View>
+  );
+
+  const editModal = (
+    <ZekrEditModal
+      visible={editModalVisible}
+      editMode={!isAddMode}
+      initialData={isAddMode ? undefined : (editingZekrData ?? undefined)}
+      onClose={() => {
+        setEditModalVisible(false);
+        if (!isAddMode) setEditingZekrData(null);
+      }}
+      onSave={handleSaveZekr}
+    />
+  );
+
   if (!decodedCategory || athkarList.length === 0) {
     return (
       <SafeAreaView style={styles.container} edges={['bottom']}>
+        <View style={styles.emptyHeader}>{categoryControls}</View>
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyText}>لا توجد أذكار في هذه الفئة</Text>
+          <Pressable style={styles.homeButton} onPress={goHome} accessibilityRole="button">
+            <Text style={styles.homeButtonText}>العودة إلى الرئيسية</Text>
+          </Pressable>
         </View>
+        {editModal}
       </SafeAreaView>
     );
   }
@@ -261,27 +322,7 @@ const AthkarScreen = () => {
         keyExtractor={keyExtractor}
         ListHeaderComponent={
           <View style={styles.header}>
-            <View style={styles.headerRow}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-                <Pressable
-                  onPress={() => { setIsAddMode(true); setSelectedZekrId(null); setEditModalVisible(true); }}
-                  style={({ pressed }) => [styles.addBtn, pressed && { opacity: 0.7 }]}
-                  accessibilityLabel="إضافة ذكر جديد"
-                >
-                  <Ionicons name="add-circle-outline" size={28} color={colors.primary} />
-                </Pressable>
-                <Pressable
-                  onPress={handleResetCategoryCustomizations}
-                  style={({ pressed }) => [styles.addBtn, pressed && { opacity: 0.7 }]}
-                  accessibilityLabel="استعادة الافتراضي للفئة"
-                >
-                  <Ionicons name="refresh-outline" size={26} color={colors.textSecondary} />
-                </Pressable>
-              </View>
-              <Text style={styles.progressText}>
-                {completedCount} / {athkarList.length} مكتمل
-              </Text>
-            </View>
+            {categoryControls}
             {allCompleted && (
               <View style={styles.completedBanner}>
                 <Text style={styles.completedText}>ما شاء الله، أتممت هذا الورد</Text>
@@ -295,16 +336,7 @@ const AthkarScreen = () => {
       />
 
       {/* ─── ZekrEditModal ─────────────────────────────── */}
-      <ZekrEditModal
-        visible={editModalVisible}
-        editMode={!isAddMode}
-        initialData={isAddMode ? undefined : (editingZekrData ?? undefined)}
-        onClose={() => {
-          setEditModalVisible(false);
-          if (!isAddMode) setEditingZekrData(null);
-        }}
-        onSave={handleSaveZekr}
-      />
+      {editModal}
 
 
       {/* ─── Bottom Sheet إدارة الذكر ─────────────────── */}
@@ -373,24 +405,29 @@ interface SheetRowProps {
   onPress: () => void;
   danger?: boolean;
 }
-const SheetRow: React.FC<SheetRowProps> = ({ icon, label, onPress, danger }) => (
-  <Pressable
-    onPress={onPress}
-    style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: 'rgba(255,255,255,0.08)' }]}
-  >
-    <Ionicons
-      name={icon as never}
-      size={22}
-      color={danger ? '#F87171' : colors.textSecondary}
-      style={styles.sheetRowIcon}
-    />
-    <Text style={[styles.sheetRowLabel, danger && { color: '#F87171' }]}>{label}</Text>
-  </Pressable>
-);
+const SheetRow: React.FC<SheetRowProps> = ({ icon, label, onPress, danger }) => {
+  const { colors, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: colors.neutralSurfacePressed }]}
+    >
+      <Ionicons
+        name={icon as never}
+        size={22}
+        color={danger ? colors.dangerText : colors.textSecondary}
+        style={styles.sheetRowIcon}
+      />
+      <Text style={[styles.sheetRowLabel, danger && { color: colors.dangerText }]}>{label}</Text>
+    </Pressable>
+  );
+};
 
 export default AthkarScreen;
 
-const styles = StyleSheet.create({
+const createScreenStyles = (colors: Colors) => StyleSheet.create({
   container:    { flex: 1, backgroundColor: colors.background },
   header:       { paddingBottom: spacing.md },
   headerRow: {
@@ -422,7 +459,7 @@ const styles = StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    backgroundColor: colors.overlayLight,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -469,7 +506,7 @@ const styles = StyleSheet.create({
   },
   resumeModalButtonText: {
     fontFamily: typography.fonts.uiBold,
-    color: '#000',
+    color: colors.onAccent,
     fontSize: typography.sizes.base,
   },
   resumeModalButtonTextCancel: {
@@ -482,6 +519,19 @@ const styles = StyleSheet.create({
     paddingTop: spacing.md,
     paddingBottom: 120,
   },
+  emptyHeader: { paddingHorizontal: spacing.lg, paddingTop: spacing.md },
+  homeButton: {
+    marginTop: spacing.lg,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+    backgroundColor: colors.primary,
+    borderRadius: radius.md,
+  },
+  homeButtonText: {
+    color: colors.background,
+    fontFamily: typography.fonts.uiBold,
+    fontSize: typography.sizes.base,
+  },
   emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   emptyText: {
     fontFamily: typography.fonts.ui,
@@ -491,11 +541,11 @@ const styles = StyleSheet.create({
   },
   // ─── Bottom Sheet ─────────────────────────────────────────
   sheetBackground: {
-    backgroundColor: 'rgba(10, 15, 30, 0.97)',
+    backgroundColor: colors.sheetBackground,
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: colors.neutralBorder,
   },
   sheetIndicator: {
     backgroundColor: colors.textSecondary,
@@ -512,7 +562,7 @@ const styles = StyleSheet.create({
     textAlign: 'right',
     paddingVertical: spacing.md,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.08)',
+    borderBottomColor: colors.neutralDivider,
     marginBottom: spacing.sm,
   },
   sheetRow: {
@@ -520,7 +570,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     height: 56,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.05)',
+    borderBottomColor: colors.neutralDividerSoft,
     paddingHorizontal: spacing.sm,
     borderRadius: radius.sm,
   },
@@ -544,7 +594,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     borderRadius: radius.full,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.15)',
+    borderColor: colors.neutralBorderStrong,
     backgroundColor: colors.surface,
   },
   fontPillActive: {
@@ -557,6 +607,6 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
   },
   fontPillTextActive: {
-    color: '#04080F',
+    color: colors.onAccent,
   },
 });

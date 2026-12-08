@@ -2,13 +2,15 @@
 // لوحة التحليلات الأسبوعية والشهرية — إحصائيات السلسلة والتقدم
 // تم تحسينها هندسياً لتفادي عمليات الفرز المكلفة وتقليل استهلاك موارد المعالج والذاكرة
 
-import React, { useMemo, useEffect } from 'react';
+import React, { useMemo, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
+  Pressable,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -18,9 +20,10 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, spacing, radius, typography } from '@/constants/theme';
-import { glassStyles } from '@/utils/glassStyles';
+import { spacing, radius, typography, type Colors } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
 import { useStreakStore, getTodayString, getDateNDaysAgo } from '@/store/useStreakStore';
+import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { ProgressRing } from '@/components/ui/ProgressRing';
 
 // ─── رسالة تحفيزية ───────────────────────────────────────────
@@ -50,13 +53,15 @@ const getArabicDayAbbreviation = (dayLabel: string): string => {
 // ─── Animated Progress Bar ────────────────────────────────────
 const AnimatedProgressBar = ({
   percentage,
-  color = colors.primary,
+  color,
   delay = 0,
 }: {
   percentage: number;
   color?: string;
   delay?: number;
 }) => {
+  const { colors, createStyles } = useAppTheme();
+  const styles = createStyles(createBarStyles);
   const width = useSharedValue(0);
 
   useEffect(() => {
@@ -68,13 +73,13 @@ const AnimatedProgressBar = ({
   }));
 
   return (
-    <View style={barStyles.track}>
-      <Animated.View style={[barStyles.fill, { backgroundColor: color }, animStyle]} />
+    <View style={styles.track}>
+      <Animated.View style={[styles.fill, { backgroundColor: color ?? colors.primary }, animStyle]} />
     </View>
   );
 };
 
-const barStyles = StyleSheet.create({
+const createBarStyles = (colors: Colors) => StyleSheet.create({
   track: {
     flex: 1,
     height: 8,
@@ -91,6 +96,11 @@ const barStyles = StyleSheet.create({
 
 // ─── Dashboard Screen ─────────────────────────────────────────
 const DashboardScreen = () => {
+  const { colors, glassStyles, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  const router = useRouter();
+  const openWeeklyStats = useCallback(() => router.push('/weekly-stats'), [router]);
+  const lastResetDate = useTasbeehStore((s) => s.lastResetDate);
   const currentStreak = useStreakStore((s) => s.currentStreak);
   const longestStreak = useStreakStore((s) => s.longestStreak);
   const totalAthkarCount = useStreakStore((s) => s.totalAthkarCount);
@@ -99,8 +109,8 @@ const DashboardScreen = () => {
   const getMonthlyCompletionRate = useStreakStore((s) => s.getMonthlyCompletionRate);
 
   // حساب البيانات الأسبوعية والشهرية مع كاش التغييرات
-  const weeklyData = useMemo(() => getWeeklyData(), [completionHistory, getWeeklyData]);
-  const monthlyCompletionRate = useMemo(() => getMonthlyCompletionRate(), [completionHistory, getMonthlyCompletionRate]);
+  const weeklyData = useMemo(() => getWeeklyData(), [completionHistory, getWeeklyData, lastResetDate]);
+  const monthlyCompletionRate = useMemo(() => getMonthlyCompletionRate(), [completionHistory, getMonthlyCompletionRate, lastResetDate]);
 
   // خوارزمية O(30) سريعة لتفادي الفرز والتقطيع
   const categoryBreakdown = useMemo(() => {
@@ -126,24 +136,24 @@ const DashboardScreen = () => {
       evening: { count: eveningDays, total, percent: Math.round((eveningDays / total) * 100) },
       sleep: { count: sleepDays, total, percent: Math.round((sleepDays / total) * 100) },
     };
-  }, [completionHistory]);
+  }, [completionHistory, lastResetDate]);
 
-  const today = useMemo(() => getTodayString(), []);
+  const today = getTodayString();
   const motivationalMessage = useMemo(() => getMessage(currentStreak), [currentStreak]);
 
   // شارة الالتزام بناءً على النسبة المئوية
   const badgeInfo = useMemo(() => {
     if (monthlyCompletionRate >= 80) {
-      return { text: '🏆 ملتزم ممتاز', color: 'rgba(244, 185, 66, 0.15)', textColor: colors.secondary };
+      return { text: '🏆 ملتزم ممتاز', color: colors.secondarySurfaceStrong, textColor: colors.secondary };
     }
     if (monthlyCompletionRate >= 50) {
-      return { text: '✨ مداوم نشط', color: 'rgba(16, 217, 160, 0.15)', textColor: colors.primary };
+      return { text: '✨ مداوم نشط', color: colors.primarySurfaceStrong, textColor: colors.primary };
     }
     if (monthlyCompletionRate >= 20) {
-      return { text: '🌱 خطوة بخطوة', color: 'rgba(148, 163, 184, 0.15)', textColor: colors.textSecondary };
+      return { text: '🌱 خطوة بخطوة', color: colors.mutedSurface, textColor: colors.textSecondary };
     }
-    return { text: '🌟 ابدأ رحلتك', color: 'rgba(248, 250, 252, 0.08)', textColor: colors.textPrimary };
-  }, [monthlyCompletionRate]);
+    return { text: '🌟 ابدأ رحلتك', color: colors.textPrimarySurface, textColor: colors.textPrimary };
+  }, [monthlyCompletionRate, colors]);
 
   // تنسيق الأرقام الكبيرة
   const formatNumber = (n: number): string => {
@@ -198,21 +208,21 @@ const DashboardScreen = () => {
           style={styles.statsRow}
         >
           <View style={[styles.statCard, glassStyles.glassPanel]}>
-            <View style={[styles.statIconCircle, { backgroundColor: 'rgba(244, 185, 66, 0.12)' }]}>
+            <View style={[styles.statIconCircle, { backgroundColor: colors.secondarySurface }]}>
               <Ionicons name="flame" size={20} color={colors.secondary} />
             </View>
             <Text style={styles.statNumber}>{currentStreak}</Text>
             <Text style={styles.statLabel}>السلسلة الحالية</Text>
           </View>
           <View style={[styles.statCard, glassStyles.glassPanel]}>
-            <View style={[styles.statIconCircle, { backgroundColor: 'rgba(244, 185, 66, 0.12)' }]}>
+            <View style={[styles.statIconCircle, { backgroundColor: colors.secondarySurface }]}>
               <Ionicons name="trophy" size={20} color={colors.secondary} />
             </View>
             <Text style={styles.statNumber}>{longestStreak}</Text>
             <Text style={styles.statLabel}>أطول سلسلة</Text>
           </View>
           <View style={[styles.statCard, glassStyles.glassPanel]}>
-            <View style={[styles.statIconCircle, { backgroundColor: 'rgba(16, 217, 160, 0.12)' }]}>
+            <View style={[styles.statIconCircle, { backgroundColor: colors.primarySurface }]}>
               <Ionicons name="sparkles" size={20} color={colors.primary} />
             </View>
             <Text style={styles.statNumber}>{formatNumber(totalAthkarCount)}</Text>
@@ -259,6 +269,29 @@ const DashboardScreen = () => {
             })}
           </View>
         </Animated.View>
+
+        {/* ═══ WEEKLY STATISTICS ENTRY ═══ */}
+        <Pressable
+          onPress={openWeeklyStats}
+          accessibilityRole="button"
+          accessibilityLabel="عرض الإحصاءات الأسبوعية"
+          style={({ pressed }) => [
+            styles.weeklyStatsCard,
+            glassStyles.glassPanel,
+            pressed && styles.weeklyStatsCardPressed,
+          ]}
+        >
+          <View style={styles.weeklyStatsIcon}>
+            <Ionicons name="bar-chart-outline" size={26} color={colors.primary} />
+          </View>
+          <View style={styles.weeklyStatsTextContainer}>
+            <Text style={styles.weeklyStatsTitle}>الإحصاءات الأسبوعية</Text>
+            <Text style={styles.weeklyStatsSubtitle}>
+              رسم يومي، أفضل يوم، ومقارنة بالأسبوع السابق
+            </Text>
+          </View>
+          <Ionicons name="chevron-back" size={22} color={colors.textSecondary} />
+        </Pressable>
 
         {/* ═══ SECTION 4 — CATEGORY BREAKDOWN ═══ */}
         <Animated.View
@@ -334,7 +367,7 @@ const DashboardScreen = () => {
 
 export default DashboardScreen;
 
-const styles = StyleSheet.create({
+const createScreenStyles = (colors: Colors) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.background,
@@ -447,6 +480,45 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
 
+  // ─── Weekly Statistics Entry ─────────────────────────────────
+  weeklyStatsCard: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    padding: spacing.md,
+    marginBottom: spacing.md,
+    gap: spacing.md,
+  },
+  weeklyStatsCardPressed: {
+    backgroundColor: colors.surfaceHighlight,
+  },
+  weeklyStatsIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceHighlight,
+  },
+  weeklyStatsTextContainer: {
+    flex: 1,
+    alignItems: 'flex-end',
+  },
+  weeklyStatsTitle: {
+    fontFamily: typography.fonts.uiBold,
+    fontSize: typography.sizes.base,
+    lineHeight: typography.sizes.base * typography.lineHeights.ui,
+    color: colors.textPrimary,
+    textAlign: 'right',
+  },
+  weeklyStatsSubtitle: {
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.xs,
+    lineHeight: typography.sizes.xs * typography.lineHeights.ui,
+    color: colors.textSecondary,
+    textAlign: 'right',
+    marginTop: spacing.xs,
+  },
+
   // ─── Section Cards ──────────────────────────────────────────
   sectionCard: {
     padding: spacing.md,
@@ -477,11 +549,11 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   weekCapsuleCompleted: {
-    backgroundColor: 'rgba(16, 217, 160, 0.08)',
+    backgroundColor: colors.primarySurfaceSoft,
     borderColor: colors.primary,
   },
   weekCapsuleEmpty: {
-    backgroundColor: 'rgba(255, 255, 255, 0.02)',
+    backgroundColor: colors.neutralSurfaceSoft,
     borderColor: colors.surfaceBorder,
   },
   weekCapsuleToday: {
@@ -557,7 +629,7 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(244, 185, 66, 0.2)',
+    borderColor: colors.secondarySoftBorder,
   },
   motivationIcon: {
     marginBottom: spacing.xs,

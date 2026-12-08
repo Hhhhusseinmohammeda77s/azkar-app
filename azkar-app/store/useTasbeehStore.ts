@@ -6,6 +6,7 @@ import { createMMKV } from 'react-native-mmkv';
 import { getTodayDateString } from '@/utils/athkarHelpers';
 import { useCustomZekrStore } from './useCustomZekrStore';
 import { useStreakStore } from './useStreakStore';
+import { loadOwnedValue, loadOwnedString, saveOwnedValue, saveOwnedString, removeOwnedValue } from '@/utils/localOwnerStorage';
 
 // ─── MMKV Instance (v4 API) ───────────────────────────────────
 
@@ -13,49 +14,20 @@ const storage = createMMKV({ id: 'tasbeeh-storage' });
 
 // ─── قراءة البيانات المحفوظة ──────────────────────────────────
 
-const loadDailyProgress = (): Record<string, number> => {
-  const saved = storage.getString('dailyProgress');
-  if (!saved) return {};
-  try {
-    return JSON.parse(saved) as Record<string, number>;
-  } catch {
-    return {};
-  }
-};
+const loadDailyProgress = (): Record<string, number> =>
+  loadOwnedValue(storage, 'dailyProgress', {});
 
-const loadLastResetDate = (): string => {
-  return storage.getString('lastResetDate') ?? getTodayDateString();
-};
+const loadLastResetDate = (): string =>
+  loadOwnedString(storage, 'lastResetDate', getTodayDateString());
 
-const loadCompletedToday = (): string[] => {
-  const saved = storage.getString('completedToday');
-  if (!saved) return [];
-  try {
-    return JSON.parse(saved) as string[];
-  } catch {
-    return [];
-  }
-};
+const loadCompletedToday = (): string[] =>
+  loadOwnedValue(storage, 'completedToday', []);
 
-const loadCategoryVisits = (): Record<string, number> => {
-  const saved = storage.getString('categoryVisits');
-  if (!saved) return {};
-  try {
-    return JSON.parse(saved) as Record<string, number>;
-  } catch {
-    return {};
-  }
-};
+const loadCategoryVisits = (): Record<string, number> =>
+  loadOwnedValue(storage, 'categoryVisits', {});
 
-const loadLastEntryTimestamp = (): Record<string, number> => {
-  const saved = storage.getString('lastEntryTimestamp');
-  if (!saved) return {};
-  try {
-    return JSON.parse(saved) as Record<string, number>;
-  } catch {
-    return {};
-  }
-};
+const loadLastEntryTimestamp = (): Record<string, number> =>
+  loadOwnedValue(storage, 'lastEntryTimestamp', {});
 
 // ─── Interface ────────────────────────────────────────────────
 
@@ -73,6 +45,8 @@ interface TasbeehState {
   getProgress: (id: string) => number;
   isCompleted: (id: string) => boolean;
   clearStore: () => void;
+  hydrateForOwner: () => void;
+  removeProgressForIds: (ids: string[]) => void;
 }
 
 // ─── Store ────────────────────────────────────────────────────
@@ -88,9 +62,9 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
   const initialLastEntryTimestamp = loadLastEntryTimestamp();
 
   if (needsReset) {
-    storage.set('dailyProgress', JSON.stringify({}));
-    storage.set('completedToday', JSON.stringify([]));
-    storage.set('lastResetDate', today);
+    saveOwnedValue(storage, 'dailyProgress', {});
+    saveOwnedValue(storage, 'completedToday', []);
+    saveOwnedString(storage, 'lastResetDate', today);
   }
 
   return {
@@ -101,6 +75,7 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
     lastEntryTimestamp: initialLastEntryTimestamp,
 
     incrementCount: (id: string, targetCount: number) => {
+      get().checkAndResetIfNewDay();
       const { dailyProgress, completedToday } = get();
       const currentCount = dailyProgress[id] ?? 0;
       if (currentCount >= targetCount) return;
@@ -115,8 +90,8 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
         useStreakStore.getState().addToTotalCount(1);
       }
 
-      storage.set('dailyProgress', JSON.stringify(updatedProgress));
-      storage.set('completedToday', JSON.stringify(updatedCompleted));
+      saveOwnedValue(storage, 'dailyProgress', updatedProgress);
+      saveOwnedValue(storage, 'completedToday', updatedCompleted);
 
       set({
         dailyProgress: updatedProgress,
@@ -129,17 +104,17 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
       const newVisits = { ...categoryVisits, [category]: (categoryVisits[category] ?? 0) + 1 };
       const newTimestamps = { ...lastEntryTimestamp, [category]: Date.now() };
       
-      storage.set('categoryVisits', JSON.stringify(newVisits));
-      storage.set('lastEntryTimestamp', JSON.stringify(newTimestamps));
+      saveOwnedValue(storage, 'categoryVisits', newVisits);
+      saveOwnedValue(storage, 'lastEntryTimestamp', newTimestamps);
       
       set({ categoryVisits: newVisits, lastEntryTimestamp: newTimestamps });
     },
 
     resetDaily: () => {
       const today = getTodayDateString();
-      storage.set('dailyProgress', JSON.stringify({}));
-      storage.set('completedToday', JSON.stringify([]));
-      storage.set('lastResetDate', today);
+      saveOwnedValue(storage, 'dailyProgress', {});
+      saveOwnedValue(storage, 'completedToday', []);
+      saveOwnedString(storage, 'lastResetDate', today);
       set({ dailyProgress: {}, completedToday: [], lastResetDate: today });
     },
 
@@ -174,8 +149,8 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
         !key.startsWith(prefix) && !customIds.includes(key)
       );
       
-      storage.set('dailyProgress', JSON.stringify(newProgress));
-      storage.set('completedToday', JSON.stringify(newCompleted));
+      saveOwnedValue(storage, 'dailyProgress', newProgress);
+      saveOwnedValue(storage, 'completedToday', newCompleted);
       
       set({ dailyProgress: newProgress, completedToday: newCompleted });
     },
@@ -197,7 +172,8 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
     },
 
     clearStore: () => {
-      storage.clearAll();
+      ['dailyProgress', 'completedToday', 'lastResetDate', 'categoryVisits', 'lastEntryTimestamp']
+        .forEach((key) => removeOwnedValue(storage, key));
       set({
         dailyProgress: {},
         lastResetDate: getTodayDateString(),
@@ -205,6 +181,35 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
         categoryVisits: {},
         lastEntryTimestamp: {},
       });
+    },
+
+    removeProgressForIds: (ids) => {
+      const idsToRemove = new Set(ids);
+      const dailyProgress = Object.fromEntries(
+        Object.entries(get().dailyProgress).filter(([id]) => !idsToRemove.has(id))
+      );
+      const completedToday = get().completedToday.filter((id) => !idsToRemove.has(id));
+      saveOwnedValue(storage, 'dailyProgress', dailyProgress);
+      saveOwnedValue(storage, 'completedToday', completedToday);
+      set({ dailyProgress, completedToday });
+    },
+
+    hydrateForOwner: () => {
+      const today = getTodayDateString();
+      const savedDate = loadLastResetDate();
+      const isCurrentDay = savedDate === today;
+      set({
+        dailyProgress: isCurrentDay ? loadDailyProgress() : {},
+        completedToday: isCurrentDay ? loadCompletedToday() : [],
+        lastResetDate: today,
+        categoryVisits: loadCategoryVisits(),
+        lastEntryTimestamp: loadLastEntryTimestamp(),
+      });
+      if (!isCurrentDay) {
+        saveOwnedValue(storage, 'dailyProgress', {});
+        saveOwnedValue(storage, 'completedToday', []);
+      }
+      saveOwnedString(storage, 'lastResetDate', today);
     },
   };
 });

@@ -6,8 +6,8 @@ import { View, Text, StyleSheet, Pressable, Modal } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
-import { colors, spacing, typography, radius } from '@/constants/theme';
-import { glassStyles } from '@/utils/glassStyles';
+import { spacing, typography, radius, type Colors } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
 import { getTodayDateString, getMergedAthkar } from '@/utils/athkarHelpers';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { useCustomZekrStore } from '@/store/useCustomZekrStore';
@@ -19,10 +19,13 @@ interface CategoryCardProps {
 
 export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
   ({ category }) => {
+    const { colors, glassStyles, createStyles } = useAppTheme();
+    const styles = createStyles(createScreenStyles);
     const router = useRouter();
     const dailyProgress = useTasbeehStore((state) => state.dailyProgress);
     const lastResetDate = useTasbeehStore((state) => state.lastResetDate);
     const incrementVisit = useTasbeehStore((state) => state.incrementVisit);
+    const checkAndResetIfNewDay = useTasbeehStore((state) => state.checkAndResetIfNewDay);
     const resetCategoryProgress = useTasbeehStore((state) => state.resetCategoryProgress);
     const categoryVisits = useTasbeehStore((state) => state.categoryVisits);
     const visits = categoryVisits[category] || 0;
@@ -71,6 +74,7 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
     }, [category, router, incrementVisit]);
 
     const handlePress = useCallback(() => {
+      checkAndResetIfNewDay();
       const today = getTodayDateString();
       // إذا فيه تقدم جزئي اليوم — اعرض Modal قبل الدخول
       if (lastResetDate === today && hasIncompleteSession) {
@@ -78,7 +82,7 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
       } else {
         navigateToCategory();
       }
-    }, [lastResetDate, hasIncompleteSession, navigateToCategory]);
+    }, [checkAndResetIfNewDay, lastResetDate, hasIncompleteSession, navigateToCategory]);
 
     const handleResume = useCallback(() => {
       setResumeModalVisible(false);
@@ -171,7 +175,7 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
 
 CategoryCard.displayName = 'CategoryCard';
 
-const styles = StyleSheet.create({
+const createScreenStyles = (colors: Colors) => StyleSheet.create({
   cardContainer: {
     marginBottom: spacing.sm,
   },
@@ -209,12 +213,12 @@ const styles = StyleSheet.create({
   // ─── Resume Modal ────────────────────────────────────────────
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    backgroundColor: colors.overlay,
     justifyContent: 'center',
     alignItems: 'center',
   },
   resumeModalContainer: {
-    backgroundColor: '#0D1220',
+    backgroundColor: colors.dialogBackground,
     padding: spacing.xl,
     borderRadius: radius.xl,
     width: '85%',
@@ -248,7 +252,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   resumeModalButtonCancel: {
-    backgroundColor: 'transparent',
+    backgroundColor: colors.transparent,
     borderWidth: 1,
     borderColor: colors.surfaceHighlight,
   },
