@@ -17,7 +17,8 @@ export const getAthkarByCategory = (category: string): Zekr[] => {
 // ─── توليد ID فريد لكل ذكر ────────────────────────────────────
 
 export const generateZekrId = (category: string, index: number): string => {
-  return `${category}-${index}`;
+  // يجب أن تطابق صيغة getMergedAthkar (json-category-index) وإلا قرأ التقدم مفاتيح خاطئة
+  return `json-${category}-${index}`;
 };
 
 // ─── تاريخ اليوم بصيغة YYYY-MM-DD ────────────────────────────

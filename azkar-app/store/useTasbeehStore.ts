@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import { createMMKV } from 'react-native-mmkv';
 import { getTodayDateString } from '@/utils/athkarHelpers';
 import { useCustomZekrStore } from './useCustomZekrStore';
+import { useStreakStore } from './useStreakStore';
 
 // ─── MMKV Instance (v4 API) ───────────────────────────────────
 
@@ -110,6 +111,8 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
       let updatedCompleted = [...completedToday];
       if (newCount >= targetCount && !completedToday.includes(id)) {
         updatedCompleted = [...completedToday, id];
+        // عدّاد إجمالي الأذكار المكتملة (كان ميتاً: لا أحد ينادي addToTotalCount فبقي 0 دائماً)
+        useStreakStore.getState().addToTotalCount(1);
       }
 
       storage.set('dailyProgress', JSON.stringify(updatedProgress));

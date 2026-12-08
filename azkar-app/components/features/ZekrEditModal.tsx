@@ -36,8 +36,8 @@ interface ZekrEditModalProps {
 
 export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
   // تحديد وضع المودال: إضافة أو تعديل
-  // ندعم الطريقتين: editMode prop الجديدة أو تمرير zekr=null للإضافة
-  const isAddMode = props.editMode ? false : (props.zekr === null && !props.initialData);
+  // إضافة = ليس وضع تعديل ولا توجد بيانات أولية (قبل الإصلاح كان editMode=false يجعلها تعديلاً دائماً)
+  const isAddMode = !props.editMode && !props.initialData;
 
   // مصدر البيانات: initialData له الأولوية، ثم zekr prop
   const sourceData = props.initialData ?? props.zekr;

@@ -45,29 +45,40 @@ const mergeAndSyncData = async (userId: string) => {
     let mergedLongestStreak = localState.longestStreak;
     let mergedHistory = { ...localState.completionHistory };
     let mergedGrace = [...localState.graceUsedDates];
+    let mergedLastCompleted = localState.lastCompletedDate;
 
     if (cloudData) {
       // دمج الأعداد والـ Streaks (الأخذ بالأكبر)
       mergedTotal = Math.max(localState.totalAthkarCount, cloudData.total_athkar_count || 0);
       mergedLongestStreak = Math.max(localState.longestStreak, cloudData.longest_streak || 0);
 
-      // دمج السلسلة الحالية (نأخذ القيمة الأحدث بناءً على تاريخ آخر إتمام)
-      mergedCurrentStreak = Math.max(localState.currentStreak, cloudData.current_streak || 0);
-
       // دمج سجلات الإتمام
       const cloudHistory = cloudData.completion_history || {};
       mergedHistory = { ...cloudHistory, ...localState.completionHistory };
+
+      // آخر يوم مكتمل في السحابة (صباحاً ومساءً معاً)
+      const cloudLatestDate = Object.keys(cloudHistory)
+        .filter((d) => cloudHistory[d]?.morning && cloudHistory[d]?.evening)
+        .sort()
+        .pop() ?? null;
+
+      // السلسلة الحالية: من الطرف صاحب آخر إتمام (وليس الأكبر — الأكبر قد يُحيي سلسلة منقطعة)
+      const localLatest = localState.lastCompletedDate;
+      const cloudIsFresher = cloudLatestDate !== null && (localLatest === null || cloudLatestDate > localLatest);
+      mergedCurrentStreak = cloudIsFresher ? (cloudData.current_streak || 0) : localState.currentStreak;
+      mergedLastCompleted = cloudIsFresher ? cloudLatestDate : localLatest;
 
       // دمج تواريخ السماح الفريدة
       const cloudGrace = cloudData.grace_used_dates || [];
       mergedGrace = Array.from(new Set([...cloudGrace, ...localState.graceUsedDates]));
     }
 
-    // 3. تحديث المتجر المحلي بالبيانات المدمجة
-    useStreakStore.setState({
+    // 3. تحديث المتجر المحلي بالبيانات المدمجة — مع الحفظ في MMKV (setState وحده لا يحفظ)
+    useStreakStore.getState().hydrateFromCloud({
       totalAthkarCount: mergedTotal,
       currentStreak: mergedCurrentStreak,
       longestStreak: mergedLongestStreak,
+      lastCompletedDate: mergedLastCompleted,
       completionHistory: mergedHistory,
       graceUsedDates: mergedGrace,
     });
@@ -106,6 +117,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       loading: false,
       initialized: true,
     });
+
+    // دمج البيانات السحابية عند وجود جلسة (INITIAL_SESSION لا يطلق SIGNED_IN)
+    if (session?.user) {
+      await mergeAndSyncData(session.user.id);
+    }
 
     // 2. الاستماع لتغيرات الجلسة (تسجيل دخول، تسجيل خروج، إلخ)
     supabase.auth.onAuthStateChange(async (event, newSession) => {
@@ -148,14 +164,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // إذا لم يكن بريداً إلكترونياً، نفترض أنه اسم مستخدم ونبحث عنه في قاعدة البيانات
     if (!emailOrUsername.includes('@')) {
       try {
-        const { data, error } = await supabase
-          .from('user_profiles') // سننشئ هذا الجدول لتخزين معلومات المستخدم
-          .select('email')
-          .eq('username', emailOrUsername)
-          .single();
+        // البحث عن البريد عبر دالة آمنة (لا قراءة عامة لجدول user_profiles)
+        const { data: resolvedEmail } = await supabase.rpc(
+          'get_email_by_username',
+          { p_username: emailOrUsername }
+        );
 
-        if (data?.email) {
-          email = data.email;
+        if (typeof resolvedEmail === 'string' && resolvedEmail) {
+          email = resolvedEmail;
         }
       } catch {
         // إذا فشل البحث، نترك الإيميل كما هو ليدعه يفشل في Supabase
@@ -190,21 +206,29 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 }));
 
 // ─── اشتراك ذكي لمزامنة البيانات السحابية تلقائياً عند أي تعديل للورد ───
-useStreakStore.subscribe(async (state) => {
-  const session = (await supabase.auth.getSession()).data.session;
-  if (session?.user) {
-    try {
-      await supabase.from('user_progress').upsert({
-        id: session.user.id,
-        total_athkar_count: state.totalAthkarCount,
-        current_streak: state.currentStreak,
-        longest_streak: state.longestStreak,
-        completion_history: state.completionHistory,
-        grace_used_dates: state.graceUsedDates,
-        updated_at: new Date().toISOString(),
-      });
-    } catch {
-      // فشل صامت في حالة عدم وجود إنترنت (سيعاد المزامنة عند الفتح القادم)
+// مزامنة مضبوطة: إرسال آخر حالة فقط بعد هدوء 1 ثانية — إصلاح سباق كان يجعل
+// upserts متزامنة بلقطات قديمة تكتب فوق الأحدث في السحابة
+let syncTimeout: ReturnType<typeof setTimeout> | null = null;
+useStreakStore.subscribe(() => {
+  if (syncTimeout) clearTimeout(syncTimeout);
+  syncTimeout = setTimeout(async () => {
+    syncTimeout = null;
+    const state = useStreakStore.getState();
+    const session = (await supabase.auth.getSession()).data.session;
+    if (session?.user) {
+      try {
+        await supabase.from('user_progress').upsert({
+          id: session.user.id,
+          total_athkar_count: state.totalAthkarCount,
+          current_streak: state.currentStreak,
+          longest_streak: state.longestStreak,
+          completion_history: state.completionHistory,
+          grace_used_dates: state.graceUsedDates,
+          updated_at: new Date().toISOString(),
+        });
+      } catch {
+        // فشل صامت في حالة عدم وجود إنترنت (سيعاد المزامنة عند الفتح القادم)
+      }
     }
-  }
+  }, 1000);
 });

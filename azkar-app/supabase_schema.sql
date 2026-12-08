@@ -13,10 +13,28 @@ create table if not exists public.user_profiles (
 alter table public.user_profiles enable row level security;
 
 -- Policies for user_profiles
-create policy "Allow public read access to profiles" 
-  on public.user_profiles 
-  for select 
-  using (true);
+-- لا قراءة عامة: البريد الإلكتروني خاص (السياسة السابقة using (true) كانت تتيح
+-- لأي شخص بمفتاح anon قراءة بريد كل المستخدمين عبر البحث بالاسم).
+-- أعد تطبيق هذا الملف في Supabase حتى يسري التغيير على قاعدة البيانات.
+drop policy if exists "Allow public read access to profiles" on public.user_profiles;
+
+create policy "Deny public read access to profiles"
+  on public.user_profiles
+  for select
+  using (false);
+
+-- دالة آمنة لتحويل اسم المستخدم إلى بريد (تستخدمها شاشة الدخول فقط)
+create or replace function public.get_email_by_username(p_username text)
+returns text
+language sql
+security definer
+stable
+as $$
+  select email from public.user_profiles where username = p_username;
+$$;
+
+revoke all on function public.get_email_by_username(text) from public;
+grant execute on function public.get_email_by_username(text) to anon, authenticated;
 
 create policy "Allow users to update their own profiles" 
   on public.user_profiles 

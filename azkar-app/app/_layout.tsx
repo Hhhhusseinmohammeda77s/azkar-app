@@ -2,7 +2,7 @@
 // Root Layout — RTL + Fonts + Deep Link handler + SafeArea + Auth Guard
 
 import React, { useEffect } from 'react';
-import { I18nManager, Platform } from 'react-native';
+import { I18nManager, Platform, AppState } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
@@ -109,6 +109,18 @@ const RootLayout = () => {
     }
   }, [fontsLoaded, checkStreakOnAppOpen]);
 
+  // ─── إعادة فحص اليوم عند عودة التطبيق للمقدمة ─────────────────────
+  // (كان التقدم يبقى قديماً إذا بقي التطبيق مفتوحاً بعد منتصف الليل)
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        checkAndResetIfNewDay();
+        checkStreakOnAppOpen();
+      }
+    });
+    return () => subscription.remove();
+  }, [checkAndResetIfNewDay, checkStreakOnAppOpen]);
+
   // ─── انتظار الخطوط ونظام التحقق ────────────────────────────────
   if (!fontsLoaded || !initialized) {
     return null;
@@ -185,6 +197,12 @@ const RootLayout = () => {
             name="dashboard"
             options={{
               title: 'لوحة التحليلات',
+            }}
+          />
+          <Stack.Screen
+            name="search"
+            options={{
+              title: 'البحث',
             }}
           />
         </Stack>

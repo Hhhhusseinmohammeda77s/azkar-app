@@ -13,7 +13,7 @@ import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { useCustomZekrStore } from '@/store/useCustomZekrStore';
 import { usePreferenceStore } from '@/store/usePreferenceStore';
 import { useStreakStore, getTodayString } from '@/store/useStreakStore';
-import { getMergedAthkar, getTodayDateString } from '@/utils/athkarHelpers';
+import { getMergedAthkar } from '@/utils/athkarHelpers';
 import type { ZekrWithProgress } from '@/types/athkar';
 
 const FONT_SIZES = [20, 24, 28, 32, 36];
@@ -22,8 +22,6 @@ const AthkarScreen = () => {
   const { category } = useLocalSearchParams<{ category: string }>();
   const navigation   = useNavigation();
   const dailyProgress = useTasbeehStore((state) => state.dailyProgress);
-  const lastResetDate = useTasbeehStore((state) => state.lastResetDate);
-  const resetCategoryProgress = useTasbeehStore((state) => state.resetCategoryProgress);
 
   const customAthkar      = useCustomZekrStore((s) => s.customAthkar);
   const editedAthkar      = useCustomZekrStore((s) => s.editedAthkar);
@@ -39,8 +37,8 @@ const AthkarScreen = () => {
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [isAddMode, setIsAddMode] = useState(false);
   const [showFontPicker, setShowFontPicker] = useState(false);
-  const [hasTriggeredCompletion, setHasTriggeredCompletion] = useState(false);
-
+  // مفتاح آخر إتمام سُجِّل للسلسلة (فئة + يوم) — يمنع التكرار ويتجدد بتغيّر الفئة أو اليوم
+  const [markedKey, setMarkedKey] = useState<string | null>(null);
   const markCategoryComplete = useStreakStore((s) => s.markCategoryComplete);
   const addToTotalCount = useStreakStore((s) => s.addToTotalCount);
   // بيانات الذكر المحفوظة للتعديل — نحفظها قبل إغلاق الـ Bottom Sheet
@@ -80,30 +78,24 @@ const AthkarScreen = () => {
     [athkarList]
   );
 
-  const completionRatio = useMemo(
-    () => athkarList.length > 0 ? completedCount / athkarList.length : 0,
-    [completedCount, athkarList.length]
-  );
-
-  // ─── فحص الجلسة السابقة تمت إزالته — المنطق انتقل إلى CategoryCard ───
-
   const allCompleted = completedCount === athkarList.length && athkarList.length > 0;
 
   // ─── ربط إتمام الفئة مع نظام السلسلة ───────────────────────
-  const completionPercentage = Math.round(completionRatio * 100);
+  // نستخدم allCompleted (مساواة دقيقة) لا تقريب النسبة — 199/200 = 99.5% كانت تُقرَّب إلى 100%
   useEffect(() => {
-    if (completionPercentage === 100 && !hasTriggeredCompletion) {
-      const today = getTodayString();
-      if (decodedCategory === 'أذكار الصباح') {
-        markCategoryComplete('morning', today);
-      } else if (decodedCategory === 'أذكار المساء') {
-        markCategoryComplete('evening', today);
-      } else if (decodedCategory === 'أذكار النوم') {
-        markCategoryComplete('sleep', today);
-      }
-      setHasTriggeredCompletion(true);
+    if (!allCompleted) return;
+    const today = getTodayString();
+    const key = `${decodedCategory}|${today}`;
+    if (markedKey === key) return;
+    if (decodedCategory === 'أذكار الصباح') {
+      markCategoryComplete('morning', today);
+    } else if (decodedCategory === 'أذكار المساء') {
+      markCategoryComplete('evening', today);
+    } else if (decodedCategory === 'أذكار النوم') {
+      markCategoryComplete('sleep', today);
     }
-  }, [completionPercentage, hasTriggeredCompletion, decodedCategory, markCategoryComplete]);
+    setMarkedKey(key);
+  }, [allCompleted, decodedCategory, markedKey, markCategoryComplete]);
 
   // ─── فتح Bottom Sheet إدارة الذكر ─────────────────────────
   const handleManage = useCallback((zekrId: string) => {
@@ -157,15 +149,21 @@ const AthkarScreen = () => {
     closeSheet();
     if (!zekrIdToDel) return;
 
+    // الأذكار المخصصة تُحذف نهائياً (الاستعادة من الإعدادات تشمل أذكار JSON فقط)
+    const isCustom = zekrIdToDel.startsWith('custom-');
+    const restoreNote = isCustom
+      ? 'سيتم حذفه نهائياً ولا يمكن استعادته.'
+      : 'يمكنك استعادته لاحقاً من الإعدادات.';
+
     setTimeout(() => {
       if (Platform.OS === 'web') {
-        if (window.confirm('هل أنت متأكد من حذف الذكر؟ يمكنك استعادته لاحقاً من الإعدادات')) {
+        if (window.confirm(`هل أنت متأكد من حذف الذكر؟ ${restoreNote}`)) {
           deleteZekr(zekrIdToDel);
         }
       } else {
         Alert.alert(
           'حذف الذكر',
-          'هل أنت متأكد؟ يمكنك استعادته لاحقاً من الإعدادات',
+          `هل أنت متأكد؟ ${restoreNote}`,
           [
             { text: 'إلغاء', style: 'cancel' },
             {
@@ -419,7 +417,7 @@ const styles = StyleSheet.create({
   },
   completedText: {
     fontFamily: typography.fonts.uiBold,
-    color: '#10B981',
+    color: colors.success,
     fontSize: typography.sizes.base,
   },
   modalOverlay: {

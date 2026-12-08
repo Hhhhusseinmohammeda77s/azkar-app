@@ -94,6 +94,15 @@ interface StreakState {
     completed: boolean;
   }>;
   getMonthlyCompletionRate: () => number;
+  // استقبال بيانات مدمجة من السحابة مع حفظها في MMKV (setState وحده لا يحفظ)
+  hydrateFromCloud: (data: {
+    totalAthkarCount: number;
+    currentStreak: number;
+    longestStreak: number;
+    lastCompletedDate: string | null;
+    completionHistory: Record<string, DayCompletion>;
+    graceUsedDates: string[];
+  }) => void;
   clearStore: () => void;
 }
 
@@ -183,9 +192,19 @@ export const useStreakStore = create<StreakState>((set, get) => ({
 
       if (isDayFullyCompleted && !wasDayAlreadyCompleted) {
         const yesterday = getYesterdayString(date);
+        // فجوة يومين يغطيها السماح: checkStreakOnAppOpen يسجّل lastCompletedDate في
+        // graceUsedDates عند تطبيق السماح، فالسلسلة تستمر (قبل الإصلاح كان يعود إلى 1 دائماً)
+        const gapDays = state.lastCompletedDate
+          ? getDaysDiff(state.lastCompletedDate, date)
+          : null;
+        const graceCoversGap =
+          gapDays === 2 &&
+          state.lastCompletedDate !== null &&
+          state.graceUsedDates.includes(state.lastCompletedDate);
         const streakContinues =
           state.lastCompletedDate === yesterday ||
-          state.lastCompletedDate === date;
+          state.lastCompletedDate === date ||
+          graceCoversGap;
 
         newStreak = streakContinues ? state.currentStreak + 1 : 1;
         newLongest = Math.max(newStreak, state.longestStreak);
@@ -257,6 +276,19 @@ export const useStreakStore = create<StreakState>((set, get) => ({
     }
 
     return Math.round((completedDays / 30) * 100);
+  },
+
+  hydrateFromCloud: (data) => {
+    const updated = {
+      totalAthkarCount: data.totalAthkarCount,
+      currentStreak: data.currentStreak,
+      longestStreak: data.longestStreak,
+      lastCompletedDate: data.lastCompletedDate,
+      completionHistory: pruneHistory({ ...data.completionHistory }),
+      graceUsedDates: data.graceUsedDates,
+    };
+    persistToStorage(updated);
+    set(updated);
   },
 
   clearStore: () => {
