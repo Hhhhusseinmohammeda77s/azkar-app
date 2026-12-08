@@ -99,7 +99,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: typography.sizes.sm,
     lineHeight: typography.sizes.sm * typography.lineHeights.ui,
     color: colors.textSecondary,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   listContent: {
     paddingHorizontal: spacing.lg,

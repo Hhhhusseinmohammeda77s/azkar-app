@@ -442,7 +442,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: typography.sizes.base,
     lineHeight: typography.sizes.base * typography.lineHeights.ui,
     color: colors.textSecondary,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   completedBanner: {
     backgroundColor: colors.surface,
@@ -559,7 +559,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.lg,
     color: colors.textPrimary,
-    textAlign: 'right',
+    textAlign: 'auto',
     paddingVertical: spacing.md,
     borderBottomWidth: 1,
     borderBottomColor: colors.neutralDivider,
@@ -580,7 +580,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.base,
     color: colors.textPrimary,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   // ─── Font Pill ────────────────────────────────────────────
   fontPillRow: {

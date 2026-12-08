@@ -1,21 +1,75 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   StyleSheet,
   Pressable,
   ScrollView,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { spacing, radius, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
+import { useAuthStore } from '@/store/useAuthStore';
+import { supabase } from '@/utils/supabase';
+import { AUTH_REDIRECT_URL } from '@/utils/authCallback';
+
+const RESEND_COOLDOWN_SECONDS = 60;
 
 const VerifyScreen = () => {
   const { colors, glassStyles, createStyles } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const router = useRouter();
+  const { email } = useLocalSearchParams<{ email?: string }>();
+  const session = useAuthStore((s) => s.session);
+
+  const [resendLoading, setResendLoading] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+  const [resendMsg, setResendMsg] = useState<string | null>(null);
+  const [resendFailed, setResendFailed] = useState(false);
+
+  // إذا وصلت الجلسة (مثلاً بعد تأكيد الرابط من البريد)، ننتقل للرئيسية.
+  useEffect(() => {
+    if (session) router.replace('/');
+  }, [session, router]);
+
+  // عدّاد تنازلي لفترة الانتظار بين محاولات إعادة الإرسال.
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [cooldown]);
+
+  const handleResend = async () => {
+    const targetEmail = (email ?? '').trim();
+    if (!targetEmail.includes('@')) {
+      setResendFailed(true);
+      setResendMsg('لا يوجد بريد لإعادة الإرسال إليه. ارجع لشاشة إنشاء الحساب وسجّل من جديد.');
+      return;
+    }
+    setResendLoading(true);
+    setResendFailed(false);
+    setResendMsg(null);
+    try {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: targetEmail,
+        options: { emailRedirectTo: AUTH_REDIRECT_URL },
+      });
+      if (error) throw error;
+      setResendMsg('تم إرسال رابط تأكيد جديد إلى بريدك الإلكتروني.');
+      setCooldown(RESEND_COOLDOWN_SECONDS);
+    } catch {
+      setResendFailed(true);
+      setResendMsg('تعذر إرسال الرابط. تحقق من الإنترنت وحاول مرة أخرى.');
+    } finally {
+      setResendLoading(false);
+    }
+  };
+
+  const canResend = (email ?? '').trim().includes('@') && !resendLoading && cooldown <= 0;
 
   return (
     <ScrollView contentContainerStyle={styles.scrollContent}>
@@ -29,9 +83,10 @@ const VerifyScreen = () => {
           </View>
 
           <Text style={styles.title}>تأكيد البريد الإلكتروني</Text>
-          
+
           <Text style={styles.desc}>
-            لقد أرسلنا رابط تأكيد إلى بريدك الإلكتروني. يرجى مراجعة صندوق الوارد الخاص بك والضغط على الرابط لتفعيل حسابك.
+            لقد أرسلنا رابط تأكيد إلى بريدك الإلكتروني
+            {email ? ` (${email})` : ''}. يرجى مراجعة صندوق الوارد الخاص بك والضغط على الرابط لتفعيل حسابك.
           </Text>
 
           <View style={styles.noteBox}>
@@ -40,6 +95,30 @@ const VerifyScreen = () => {
               إذا لم تجد الرسالة في صندوق الوارد، يرجى التحقق من مجلد الرسائل غير المرغوب فيها (Spam).
             </Text>
           </View>
+
+          {resendMsg && (
+            <Text style={[styles.resendMsg, resendFailed && styles.resendError]}>{resendMsg}</Text>
+          )}
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.btnResend,
+              pressed && { opacity: 0.9 },
+              !canResend && styles.disabledButton,
+            ]}
+            onPress={handleResend}
+            disabled={!canResend}
+          >
+            {resendLoading ? (
+              <ActivityIndicator color={colors.background} />
+            ) : (
+              <Text style={styles.btnSubmitText}>
+                {cooldown > 0
+                  ? `إعادة إرسال الرابط (${cooldown} ث)`
+                  : 'إعادة إرسال رابط التأكيد'}
+              </Text>
+            )}
+          </Pressable>
 
           <Pressable
             style={({ pressed }) => [
@@ -106,7 +185,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     backgroundColor: colors.neutralSurfaceSoft,
     padding: spacing.md,
     borderRadius: radius.md,
-    marginBottom: spacing.xl,
+    marginBottom: spacing.md,
     borderWidth: 1,
     borderColor: colors.surfaceBorder,
   },
@@ -115,8 +194,30 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: 11,
     color: colors.textSecondary,
     flex: 1,
-    textAlign: 'right',
+    textAlign: 'auto',
     lineHeight: 16,
+  },
+  resendMsg: {
+    fontFamily: typography.fonts.ui,
+    fontSize: 12,
+    color: colors.primary,
+    textAlign: 'center',
+    marginBottom: spacing.md,
+  },
+  resendError: {
+    color: colors.dangerText,
+  },
+  btnResend: {
+    backgroundColor: colors.secondary,
+    height: 48,
+    width: '100%',
+    borderRadius: radius.md,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: spacing.sm,
+  },
+  disabledButton: {
+    opacity: 0.6,
   },
   btnSubmit: {
     backgroundColor: colors.primary,

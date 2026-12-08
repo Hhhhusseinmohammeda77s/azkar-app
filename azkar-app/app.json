@@ -8,11 +8,9 @@
     "userInterfaceStyle": "dark",
     "scheme": "azkar",
     "newArchEnabled": true,
-    "runtimeVersion": {
-      "policy": "appVersion"
-    },
+    "runtimeVersion": "1.0.1",
     "updates": {
-      "url": "https://u.expo.dev/00000000-0000-0000-0000-000000000000#PLACEHOLDER-REPLACE-WITH-REAL-EAS-PROJECT-ID",
+      "url": "https://u.expo.dev/00b384c8-0f87-4742-8a95-2af53221bf55",
       "enabled": true,
       "checkAutomatically": "NEVER",
       "fallbackToCacheTimeout": 0

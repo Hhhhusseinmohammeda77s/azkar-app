@@ -278,8 +278,6 @@ const SettingsScreen = () => {
   const setThemeMode = useSettingsStore((s) => s.setThemeMode);
   const athkarFontSize   = useSettingsStore((s) => s.athkarFontSize);
   const setFontSize      = useSettingsStore((s) => s.setAthkarFontSize);
-  const textAlignment    = useSettingsStore((s) => s.textAlignment);
-  const setTextAlignment = useSettingsStore((s) => s.setTextAlignment);
   const fontSizes: Array<number> = [16, 20, 24, 28, 32, 36, 40];
 
   const user = useAuthStore((s) => s.user);
@@ -290,7 +288,7 @@ const SettingsScreen = () => {
   const syncStatus = useAuthStore((s) => s.syncStatus);
   const syncError = useAuthStore((s) => s.syncError);
 
-  const { status: updateStatus, checkForUpdates } = useUpdates();
+  const { status: updateStatus, errorMessage: updateErrorMessage, checkForUpdates, applyUpdate } = useUpdates();
   const [permissionWarning, setPermissionWarning] = useState(false);
   useEffect(() => {
     let mounted = true;
@@ -464,21 +462,6 @@ const SettingsScreen = () => {
         <NotificationRow title="أذكار النوم" icon="moon-outline" enabledKey="sleepEnabled" hourKey="sleepHour" minuteKey="sleepMinute" />
         <NotificationRow title="يوم الجمعة" icon="calendar-outline" enabledKey="fridayEnabled" hourKey="fridayHour" minuteKey="fridayMinute" />
 
-        {/* قسم محاذاة النص */}
-        <Text style={styles.sectionTitle}>محاذاة النص</Text>
-        <View style={styles.alignmentRow}>
-          <AlignmentPill
-            title="مضبوط (Justified)"
-            isActive={textAlignment === 'justify'}
-            onPress={() => setTextAlignment('justify')}
-          />
-          <AlignmentPill
-            title="طبيعي (Right)"
-            isActive={textAlignment === 'right'}
-            onPress={() => setTextAlignment('right')}
-          />
-        </View>
-
         {/* قسم حجم الخط */}
         <Text style={styles.sectionTitle}>حجم خط الأذكار</Text>
         <View style={styles.fontSizeRow}>
@@ -504,7 +487,7 @@ const SettingsScreen = () => {
 
         {/* معاينة الخط */}
         <View style={[glassStyles.glassPanel, styles.previewCard]}>
-          <Text style={[styles.previewText, { fontSize: athkarFontSize, lineHeight: athkarFontSize * 1.65, textAlign: textAlignment }]}>
+          <Text style={[styles.previewText, { fontSize: athkarFontSize, lineHeight: athkarFontSize * 1.65 }]}>
             بِسْمِ اللَّهِ الرَّحْمَنِ الرَّحِيمِ
             (هذا نص تجريبي لمعاينة الحجم والمحاذاة، سيتم تطبيقه على جميع الأذكار في التطبيق)
           </Text>
@@ -550,7 +533,11 @@ const SettingsScreen = () => {
 
         {/* قسم التحديثات الهوائية */}
         <Text style={styles.sectionTitle}>تحديثات التطبيق</Text>
-        <UpdateCheckRow status={updateStatus} onPress={checkForUpdates} />
+        <UpdateCheckRow
+          status={updateStatus}
+          errorMessage={updateErrorMessage}
+          onPress={updateStatus === 'available' ? applyUpdate : checkForUpdates}
+        />
 
         {/* قسم إعادة ضبط التطبيق بالكامل */}
         <Text style={styles.sectionTitle}>إعادة ضبط التطبيق</Text>
@@ -585,13 +572,13 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   scrollContent: { padding: spacing.lg, paddingBottom: spacing.xl },
   sectionTitle: {
     fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm,
-    color: colors.textSecondary, textAlign: 'right', marginBottom: spacing.sm, marginTop: spacing.lg,
+    color: colors.textSecondary, textAlign: 'auto', marginBottom: spacing.sm, marginTop: spacing.lg,
   },
   permissionWarning: {
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.xs,
     color: colors.secondary,
-    textAlign: 'right',
+    textAlign: 'auto',
     lineHeight: typography.sizes.xs * typography.lineHeights.ui,
     marginBottom: spacing.sm,
   },
@@ -613,7 +600,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.ui, 
     fontSize: typography.sizes.base,
     color: colors.textPrimary, 
-    textAlign: 'right', 
+    textAlign: 'auto',
     marginRight: spacing.sm,
     flexShrink: 1,
   },
@@ -699,7 +686,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   previewText: {
     fontFamily: typography.fonts.ui,
     color: colors.textPrimary,
-    textAlign: 'center',
+    // المحاذاة الطبيعية (يمين للعربية) — 'right' يعكسها React Native على Android مع RTL فتظهر يساراً.
+    textAlign: 'auto',
     writingDirection: 'rtl',
   },
   restoreSection: {
@@ -716,13 +704,13 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
     color: colors.dangerText,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   restoreCountText: {
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.sm,
     color: colors.textSecondary,
-    textAlign: 'right',
+    textAlign: 'auto',
     marginBottom: spacing.md,
   },
   restoreButton: {
@@ -738,7 +726,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
     color: colors.background,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   sliderContainer: {
     padding: spacing.md,
@@ -760,7 +748,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
     color: colors.danger,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   resetButton: {
     flexDirection: 'row-reverse',
@@ -775,7 +763,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
     color: colors.white,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   accountCard: {
     padding: spacing.md,
@@ -822,7 +810,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.ui,
     fontSize: 12,
     color: colors.textSecondary,
-    textAlign: 'right',
+    textAlign: 'auto',
     width: '100%',
     marginTop: 4,
     lineHeight: 16,
@@ -847,7 +835,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.ui,
     fontSize: 12,
     color: colors.dangerText,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   logoutButton: {
     flexDirection: 'row-reverse',

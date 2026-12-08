@@ -138,7 +138,7 @@ const styles = StyleSheet.create({
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.sm,
     color: colors.textPrimary,
-    textAlign: 'right',
+    textAlign: 'auto',
     marginBottom: spacing.xs,
   },
   input: {
@@ -151,7 +151,7 @@ const styles = StyleSheet.create({
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.base,
     color: colors.textPrimary,
-    textAlign: 'right',
+    textAlign: 'auto',
     marginBottom: spacing.md,
   },
   button: {

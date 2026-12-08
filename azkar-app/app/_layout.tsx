@@ -3,7 +3,7 @@
 
 import React, { useEffect } from 'react';
 import { I18nManager, Platform, AppState } from 'react-native';
-import { Stack, useRouter, useSegments } from 'expo-router';
+import { Stack, usePathname, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts } from 'expo-font';
@@ -80,6 +80,7 @@ const RootLayout = () => {
   const initializeAuth = useAuthStore((s) => s.initialize);
 
   const segments = useSegments();
+  const pathname = usePathname();
   const router = useRouter();
 
   // ─── تحميل الخطوط ────────────────────────────────────────────
@@ -107,12 +108,15 @@ const RootLayout = () => {
         router.replace('/auth/login');
       }
     } else {
-      // إذا كان مسجلاً أو متخطياً وهو في صفحة الدخول، نوجهه للرئيسية
-      if (inAuthGroup) {
+      // إذا كان مسجلاً أو متخطياً وهو في صفحة الدخول، نوجهه للرئيسية —
+      // ما عدا شاشتي الـ callback وإعادة تعيين كلمة المرور: الأولى يجب أن
+      // تُكمل معالجة رابط العودة، والثانية هي وجهة رابط الاستعادة بعد
+      // تثبيت الجلسة، فطردهما للرئيسية يكسر الاستعادة.
+      if (inAuthGroup && pathname !== '/auth/callback' && pathname !== '/auth/reset-password') {
         router.replace('/');
       }
     }
-  }, [session, skipped, loading, segments, fontsLoaded, initialized]);
+  }, [session, skipped, loading, segments, pathname, fontsLoaded, initialized]);
 
   // ─── إخفاء SplashScreen بعد التحميل الكامل ─────────────────────
   useEffect(() => {
@@ -203,6 +207,13 @@ const RootLayout = () => {
           />
           <Stack.Screen
             name="auth/reset-password"
+            options={{
+              headerShown: false,
+              gestureEnabled: false,
+            }}
+          />
+          <Stack.Screen
+            name="auth/callback"
             options={{
               headerShown: false,
               gestureEnabled: false,

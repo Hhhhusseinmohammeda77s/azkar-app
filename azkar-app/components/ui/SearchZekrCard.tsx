@@ -75,7 +75,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: typography.sizes.lg,
     lineHeight: typography.sizes.lg * typography.lineHeights.athkar,
     color: colors.textAthkar,
-    textAlign: 'right',
+    // المحاذاة الطبيعية (يمين للعربية) — 'right' يعكسها React Native على Android مع RTL فتظهر يساراً.
+    textAlign: 'auto',
     marginBottom: spacing.sm,
   },
   metaRow: {
@@ -87,14 +88,14 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: typography.sizes.sm,
     lineHeight: typography.sizes.sm * typography.lineHeights.ui,
     color: colors.textHighlight,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   countText: {
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.sm,
     lineHeight: typography.sizes.sm * typography.lineHeights.ui,
     color: colors.textSecondary,
-    textAlign: 'right',
+    textAlign: 'auto',
     marginRight: spacing.sm,
   },
   chevronContainer: {

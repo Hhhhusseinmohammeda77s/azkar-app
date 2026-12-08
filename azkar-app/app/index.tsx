@@ -219,7 +219,7 @@ const createScreenStyles = (colors: ReturnType<typeof useAppTheme>['colors']) =>
     fontSize: typography.sizes.xl,
     lineHeight: typography.sizes.xl * typography.lineHeights.ui,
     color: colors.textPrimary,
-    textAlign: 'right',
+    textAlign: 'auto',
     marginBottom: spacing.xs,
   },
   overallSubtitle: {
@@ -227,7 +227,7 @@ const createScreenStyles = (colors: ReturnType<typeof useAppTheme>['colors']) =>
     fontSize: typography.sizes.sm,
     lineHeight: typography.sizes.sm * typography.lineHeights.ui,
     color: colors.textSecondary,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   searchBar: {
     flexDirection: 'row',
@@ -244,7 +244,7 @@ const createScreenStyles = (colors: ReturnType<typeof useAppTheme>['colors']) =>
     fontSize: typography.sizes.base,
     lineHeight: typography.sizes.base * typography.lineHeights.ui,
     color: colors.textSecondary,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   gridContainer: {
     flexDirection: 'row',
@@ -265,7 +265,7 @@ const createScreenStyles = (colors: ReturnType<typeof useAppTheme>['colors']) =>
     fontSize: typography.sizes.base,
     lineHeight: typography.sizes.base * typography.lineHeights.ui,
     color: colors.textSecondary,
-    textAlign: 'right',
+    textAlign: 'auto',
     marginRight: spacing.sm,
   },
 });

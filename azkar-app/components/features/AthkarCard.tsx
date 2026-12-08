@@ -101,7 +101,6 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
     const { colors, glows, glassStyles, createStyles } = useAppTheme();
     const styles = createStyles(createScreenStyles);
     const globalFontSize   = useSettingsStore((state) => state.athkarFontSize);
-    const textAlignment    = useSettingsStore((state) => state.textAlignment);
     const athkarFontSize   = localFontSize ?? globalFontSize;
     const incrementCount = useTasbeehStore((state) => state.incrementCount);
     
@@ -244,7 +243,9 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
                       fontSize: athkarFontSize,
                       lineHeight: athkarFontSize * 1.65,
                       color: colors.textAthkar,
-                      textAlign: textAlignment,
+                      // 'auto' = المحاذاة الطبيعية (يمين للنص العربي). لا تستخدم 'right' هنا:
+                      // مع RTL يعكسها React Native على Android فتظهر النصوص يساراً.
+                      textAlign: 'auto',
                       marginVertical: spacing.xs,
                     },
                   ]}
@@ -267,7 +268,7 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
                     fontSize: athkarFontSize * 0.88,
                     lineHeight: athkarFontSize * 0.88 * 1.8,
                     color: colors.textSecondary,
-                    textAlign: textAlignment,
+                    textAlign: 'auto',
                     marginVertical: spacing.xs,
                   },
                 ]}
@@ -398,7 +399,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: typography.sizes.sm,
     lineHeight: typography.sizes.sm * typography.lineHeights.ui,
     color: colors.textSecondary,
-    textAlign: 'right',
+    textAlign: 'auto',
     writingDirection: 'rtl',
     width: '100%',
     marginTop: spacing.md,
@@ -420,7 +421,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: typography.sizes.xs,
     lineHeight: typography.sizes.xs * typography.lineHeights.ui,
     color: colors.textHighlight,
-    textAlign: 'right',
+    textAlign: 'auto',
     writingDirection: 'rtl',
     fontStyle: 'italic',
     paddingRight: spacing.sm,

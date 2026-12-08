@@ -17,14 +17,21 @@ export type UpdateStatus =
 
 export interface UpdatesState {
   status: UpdateStatus;
+  /** Diagnostic message of the last failed check/apply; null when there is no error. */
+  errorMessage: string | null;
   checkForUpdates: () => Promise<void>;
+  applyUpdate: () => Promise<void>;
 }
+
+const toErrorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
 export const useUpdates = (): UpdatesState => {
   const isSupported = !__DEV__ && Platform.OS !== 'web' && Updates.isEnabled;
   const [status, setStatus] = useState<UpdateStatus>(
     isSupported ? 'idle' : 'unavailable'
   );
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const isMounted = useRef(true);
   const isBusy = useRef(false);
 
@@ -41,6 +48,12 @@ export const useUpdates = (): UpdatesState => {
     }
   }, []);
 
+  const updateErrorMessage = useCallback((message: string | null) => {
+    if (isMounted.current) {
+      setErrorMessage(message);
+    }
+  }, []);
+
   const checkForUpdates = useCallback(async () => {
     if (!isSupported) {
       updateStatus('unavailable');
@@ -49,6 +62,7 @@ export const useUpdates = (): UpdatesState => {
     if (isBusy.current) return;
 
     isBusy.current = true;
+    updateErrorMessage(null);
     updateStatus('checking');
 
     try {
@@ -58,21 +72,21 @@ export const useUpdates = (): UpdatesState => {
         return;
       }
 
-      updateStatus('available');
       updateStatus('downloading');
       const fetchResult = await Updates.fetchUpdateAsync();
       if (fetchResult.isNew) {
-        // سيبقى التحديث الجاهز محفوظاً حتى إعادة التشغيل التالية.
+        // التحديث الجاهز محفوظ؛ يطبَّق عند الضغط على الصف (applyUpdate).
         updateStatus('available');
       } else {
         updateStatus('upToDate');
       }
-    } catch {
+    } catch (error) {
+      updateErrorMessage(toErrorMessage(error));
       updateStatus('error');
     } finally {
       isBusy.current = false;
     }
-  }, [isSupported, updateStatus]);
+  }, [isSupported, updateStatus, updateErrorMessage]);
 
   const applyUpdate = useCallback(async () => {
     if (!isSupported) {
@@ -82,16 +96,18 @@ export const useUpdates = (): UpdatesState => {
     if (isBusy.current) return;
 
     isBusy.current = true;
+    updateErrorMessage(null);
     updateStatus('reloading');
 
     try {
       await Updates.reloadAsync();
-    } catch {
+    } catch (error) {
+      updateErrorMessage(toErrorMessage(error));
       updateStatus('error');
     } finally {
       isBusy.current = false;
     }
-  }, [isSupported, updateStatus]);
+  }, [isSupported, updateStatus, updateErrorMessage]);
 
   // فحص هادئ بعد أول عرض: لا ينتظره SplashScreen ولا يظهر أي تنبيه.
   useEffect(() => {
@@ -122,6 +138,8 @@ export const useUpdates = (): UpdatesState => {
 
   return {
     status,
-    checkForUpdates: status === 'available' ? applyUpdate : checkForUpdates,
+    errorMessage,
+    checkForUpdates,
+    applyUpdate,
   };
 };

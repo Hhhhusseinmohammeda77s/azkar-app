@@ -1,13 +1,19 @@
 import { create } from 'zustand';
 import { createMMKV } from 'react-native-mmkv';
 import { AppState } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
 import { supabase } from '@/utils/supabase';
+import { AUTH_REDIRECT_URL, completeAuthRedirect } from '@/utils/authCallback';
 import { useStreakStore } from './useStreakStore';
 import { useTasbeehStore } from './useTasbeehStore';
 import { useCustomZekrStore } from './useCustomZekrStore';
 import { usePreferenceStore } from './usePreferenceStore';
 import { setLocalDataOwner } from '@/utils/localOwnerStorage';
 import type { User, Session, AuthError } from '@supabase/supabase-js';
+
+// يكمل جلسة مصادقة المتصفح عند عودة التطبيق من رابط خارجي (لا يفعل شيئاً
+// على أندرويد إن لم تكن هناك جلسة معلّقة).
+WebBrowser.maybeCompleteAuthSession();
 
 const authStorage = createMMKV({ id: 'auth-storage' });
 
@@ -22,6 +28,7 @@ interface AuthState {
   initialize: () => Promise<void>;
   signUp: (email: string, password: string, username: string) => Promise<{ error: AuthError | null }>;
   signIn: (emailOrUsername: string, password: string) => Promise<{ error: AuthError | null }>;
+  signInWithGoogle: () => Promise<{ error: AuthError | null; cancelled?: boolean }>;
   signOut: () => Promise<{ error: AuthError | null }>;
   skip: () => void;
   resetSkip: () => void;
@@ -239,7 +246,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const { error } = await supabase.auth.signUp({
         email: email.trim(),
         password,
-        options: { data: { username: username.trim() } },
+        // بدون emailRedirectTo يعود Supabase إلى Site URL الافتراضي
+        // (localhost) فيفشل التأكيد على الهاتف رغم تفعيل الحساب.
+        options: { data: { username: username.trim() }, emailRedirectTo: AUTH_REDIRECT_URL },
       });
       return { error };
     } catch (error) {
@@ -273,6 +282,39 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       return { error };
+    } catch (error) {
+      return { error: networkError(error) };
+    } finally {
+      set({ loading: false });
+    }
+  },
+
+  signInWithGoogle: async () => {
+    set({ loading: true });
+    try {
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: AUTH_REDIRECT_URL, skipBrowserRedirect: true },
+      });
+      if (error) return { error };
+      if (!data?.url) {
+        return {
+          error: {
+            name: 'AuthApiError',
+            message: 'تعذر بدء تسجيل الدخول بجوجل. حاول مرة أخرى.',
+            status: 400,
+          } as AuthError,
+        };
+      }
+      const result = await WebBrowser.openAuthSessionAsync(data.url, AUTH_REDIRECT_URL);
+      // إلغاء المتصفح أو إغلاقه ليس خطأً: نعيد الحالة فقط دون رسالة.
+      if (result.type !== 'success') {
+        return { error: null, cancelled: true };
+      }
+      // يثبّت الجلسة (setSession)؛ وصول الجلسة للمخزن يفعّل حارس التنقل
+      // في app/_layout.tsx فينقل المستخدم للرئيسية تلقائياً.
+      await completeAuthRedirect(result.url);
+      return { error: null };
     } catch (error) {
       return { error: networkError(error) };
     } finally {

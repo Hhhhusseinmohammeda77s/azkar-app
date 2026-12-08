@@ -16,7 +16,7 @@ import Animated, { FadeInDown } from 'react-native-reanimated';
 import { spacing, radius, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useAuthStore } from '@/store/useAuthStore';
-import * as Linking from 'expo-linking';
+import { AUTH_REDIRECT_URL } from '@/utils/authCallback';
 import { supabase } from '@/utils/supabase';
 
 const LoginScreen = () => {
@@ -24,6 +24,7 @@ const LoginScreen = () => {
   const styles = createStyles(createScreenStyles);
   const router = useRouter();
   const signIn = useAuthStore((s) => s.signIn);
+  const signInWithGoogle = useAuthStore((s) => s.signInWithGoogle);
   const skip = useAuthStore((s) => s.skip);
   const loading = useAuthStore((s) => s.loading);
 
@@ -32,6 +33,7 @@ const LoginScreen = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [secureText, setSecureText] = useState(true);
   const [resetLoading, setResetLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
 
   const handleForgotPassword = async () => {
     const email = emailOrUser.trim();
@@ -43,7 +45,9 @@ const LoginScreen = () => {
     setResetLoading(true);
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: Linking.createURL('/auth/reset-password'),
+        // الرابط يعود إلى شاشة الـ callback التي تثبّت جلسة الاستعادة،
+        // ومنها إلى شاشة إعادة تعيين كلمة المرور.
+        redirectTo: AUTH_REDIRECT_URL,
       });
       setErrorMsg(error
         ? 'تعذر إرسال رابط إعادة التعيين. تحقق من الإنترنت وحاول مرة أخرى.'
@@ -72,9 +76,24 @@ const LoginScreen = () => {
     }
   };
 
-  const handleGoogleSignIn = () => {
-    // محاكاة أو إطلاق عملية تسجيل الدخول بجوجل
-    setErrorMsg('الدخول بجوجل متاح عند إعداد متجر Google Cloud Console');
+  const handleGoogleSignIn = async () => {
+    setErrorMsg(null);
+    setGoogleLoading(true);
+    try {
+      const { error, cancelled } = await signInWithGoogle();
+      if (cancelled) return;
+      if (error) {
+        setErrorMsg(
+          /[؀-ۿ]/.test(error.message)
+            ? error.message
+            : 'تعذر تسجيل الدخول بجوجل. تحقق من الإنترنت وحاول مرة أخرى.',
+        );
+      }
+    } catch {
+      setErrorMsg('تعذر تسجيل الدخول بجوجل. تحقق من الإنترنت وحاول مرة أخرى.');
+    } finally {
+      setGoogleLoading(false);
+    }
   };
 
   return (
@@ -194,15 +213,21 @@ const LoginScreen = () => {
           <Pressable
             style={({ pressed }) => [
               styles.btnGoogle,
-              loading && styles.disabledButton,
+              (loading || googleLoading) && styles.disabledButton,
               glassStyles.glassPanel,
               pressed && { backgroundColor: colors.surfaceHighlight },
             ]}
             onPress={handleGoogleSignIn}
-            disabled={loading || resetLoading}
+            disabled={loading || resetLoading || googleLoading}
           >
-            <Ionicons name="logo-google" size={18} color={colors.secondary} />
-            <Text style={styles.btnGoogleText}>تسجيل سريع بحساب Google</Text>
+            {googleLoading ? (
+              <ActivityIndicator color={colors.secondary} />
+            ) : (
+              <>
+                <Ionicons name="logo-google" size={18} color={colors.secondary} />
+                <Text style={styles.btnGoogleText}>تسجيل سريع بحساب Google</Text>
+              </>
+            )}
           </Pressable>
 
           {/* زر التخطي */}
@@ -285,13 +310,13 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: 12,
     color: colors.dangerText,
     flex: 1,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   inputLabel: {
     fontFamily: typography.fonts.uiBold,
     fontSize: 13,
     color: colors.textPrimary,
-    textAlign: 'right',
+    textAlign: 'auto',
     marginBottom: spacing.xs,
   },
   inputContainer: {
@@ -317,7 +342,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     color: colors.textPrimary,
     fontFamily: typography.fonts.ui,
     fontSize: 14,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   btnSubmit: {
     backgroundColor: colors.primary,
@@ -345,7 +370,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.xs,
     color: colors.primary,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   disabledButton: {
     opacity: 0.6,

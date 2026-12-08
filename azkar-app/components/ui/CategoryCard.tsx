@@ -197,14 +197,14 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
     color: colors.textPrimary,
-    textAlign: 'right',
+    textAlign: 'auto',
     marginBottom: spacing.xs,
   },
   subtitle: {
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.sm,
     color: colors.textSecondary,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   leftSection: {
     justifyContent: 'center',

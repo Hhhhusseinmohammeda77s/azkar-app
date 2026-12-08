@@ -10,6 +10,8 @@ import type { UpdateStatus } from '@/hooks/useUpdates';
 
 interface UpdateCheckRowProps {
   status: UpdateStatus;
+  /** Diagnostic message of the last failed check/apply; shown only on error. */
+  errorMessage?: string | null;
   onPress: () => Promise<void>;
 }
 
@@ -24,7 +26,7 @@ const STATUS_LABELS: Record<UpdateStatus, string> = {
   error: 'تعذر التحقق من التحديث — اضغط لإعادة المحاولة',
 };
 
-const UpdateCheckRow: React.FC<UpdateCheckRowProps> = React.memo(({ status, onPress }) => {
+const UpdateCheckRow: React.FC<UpdateCheckRowProps> = React.memo(({ status, errorMessage, onPress }) => {
   const isLoading = status === 'checking' || status === 'downloading' || status === 'reloading';
   const isDisabled = status === 'unavailable' || isLoading;
   const isAvailable = status === 'available';
@@ -66,6 +68,11 @@ const UpdateCheckRow: React.FC<UpdateCheckRowProps> = React.memo(({ status, onPr
           />
         )}
       </View>
+      {status === 'error' && errorMessage ? (
+        <Text style={styles.errorDetail} numberOfLines={3}>
+          {errorMessage}
+        </Text>
+      ) : null}
     </Pressable>
   );
 });
@@ -99,7 +106,7 @@ const styles = StyleSheet.create({
     fontSize: typography.sizes.base,
     lineHeight: typography.sizes.base * typography.lineHeights.ui,
     color: colors.textPrimary,
-    textAlign: 'right',
+    textAlign: 'auto',
     writingDirection: 'rtl',
   },
   statusContainer: {
@@ -113,7 +120,15 @@ const styles = StyleSheet.create({
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.sm,
     lineHeight: typography.sizes.sm * typography.lineHeights.ui,
-    textAlign: 'right',
+    textAlign: 'auto',
+    writingDirection: 'rtl',
+  },
+  errorDetail: {
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.xs,
+    lineHeight: typography.sizes.xs * typography.lineHeights.ui,
+    color: colors.textSecondary,
+    textAlign: 'auto',
     writingDirection: 'rtl',
   },
 });

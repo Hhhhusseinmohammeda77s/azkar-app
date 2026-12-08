@@ -150,7 +150,6 @@ const SearchScreen = () => {
           onChangeText={setQuery}
           placeholder="ابحث عن ذكر أو فئة…"
           placeholderTextColor={colors.textSecondary}
-          textAlign="right"
           autoFocus={true}
           returnKeyType="search"
           clearButtonMode="never"
@@ -226,7 +225,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: typography.sizes.base,
     lineHeight: typography.sizes.base * typography.lineHeights.ui,
     color: colors.textPrimary,
-    textAlign: 'right',
+    textAlign: 'auto',
     paddingVertical: spacing.xs,
   },
   listContent: {
@@ -238,7 +237,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: typography.sizes.base,
     lineHeight: typography.sizes.base * typography.lineHeights.ui,
     color: colors.textHighlight,
-    textAlign: 'right',
+    textAlign: 'auto',
     marginTop: spacing.md,
     marginBottom: spacing.sm,
   },

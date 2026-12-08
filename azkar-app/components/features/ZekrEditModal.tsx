@@ -106,7 +106,6 @@ export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
               value={zekrText}
               onChangeText={setZekrText}
               multiline
-              textAlign="right"
               textAlignVertical="top"
               placeholder="أدخل نص الذكر هنا..."
               placeholderTextColor={colors.textSecondary}
@@ -119,7 +118,6 @@ export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
               value={description}
               onChangeText={setDescription}
               multiline
-              textAlign="right"
               textAlignVertical="top"
               placeholder="فضل أو شرح الذكر (اختياري)..."
               placeholderTextColor={colors.textSecondary}
@@ -131,7 +129,6 @@ export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
               style={styles.input}
               value={reference}
               onChangeText={setReference}
-              textAlign="right"
               placeholder="المصدر (رواه البخاري...)"
               placeholderTextColor={colors.textSecondary}
             />
@@ -196,7 +193,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.lg,
     color: colors.textPrimary,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   closeBtn: {
     padding: spacing.xs,
@@ -209,7 +206,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.sm,
     color: colors.textSecondary,
-    textAlign: 'right',
+    textAlign: 'auto',
     marginBottom: spacing.xs,
     marginTop: spacing.md,
   },
@@ -223,7 +220,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.base,
     color: colors.textPrimary,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   inputLarge: {
     fontFamily: 'Amiri_400Regular',

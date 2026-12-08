@@ -27,6 +27,7 @@ if (supabaseUrl.includes('your-placeholder')) {
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
     storage: ExpoSecureStoreAdapter,
+    flowType: 'implicit',
     autoRefreshToken: true,
     persistSession: true,
     detectSessionInUrl: false, // يجب إغلاقه في بيئة React Native وتفضيل Deep Links

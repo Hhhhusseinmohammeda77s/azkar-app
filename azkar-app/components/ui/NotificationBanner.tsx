@@ -116,7 +116,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: typography.sizes.sm,
     lineHeight: typography.sizes.sm * typography.lineHeights.ui,
     color: colors.textPrimary,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   actions: {
     flexDirection: 'row-reverse',

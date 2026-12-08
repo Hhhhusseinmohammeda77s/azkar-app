@@ -99,6 +99,6 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   percentageText: {
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.xs,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
 });

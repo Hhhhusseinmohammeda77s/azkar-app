@@ -51,8 +51,9 @@ const SignupScreen = () => {
     if (error) {
       setErrorMsg(error.message);
     } else {
-      // توجيه المستخدم لصفحة تأكيد البريد بعد التسجيل الناجح
-      router.push('/auth/verify');
+      // توجيه المستخدم لصفحة تأكيد البريد بعد التسجيل الناجح، مع تمرير
+      // البريد حتى تعمل إعادة إرسال رابط التأكيد من تلك الشاشة.
+      router.push({ pathname: '/auth/verify', params: { email: email.trim() } });
     }
   };
 
@@ -231,13 +232,13 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: 12,
     color: colors.dangerText,
     flex: 1,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   inputLabel: {
     fontFamily: typography.fonts.uiBold,
     fontSize: 13,
     color: colors.textPrimary,
-    textAlign: 'right',
+    textAlign: 'auto',
     marginBottom: spacing.xs,
   },
   inputContainer: {
@@ -263,7 +264,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     color: colors.textPrimary,
     fontFamily: typography.fonts.ui,
     fontSize: 14,
-    textAlign: 'right',
+    textAlign: 'auto',
   },
   btnSubmit: {
     backgroundColor: colors.primary,

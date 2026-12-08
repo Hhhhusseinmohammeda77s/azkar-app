@@ -34,14 +34,6 @@ const loadFontSize = (): number => {
   return 24;
 };
 
-const loadTextAlignment = (): 'right' | 'justify' => {
-  const saved = storage.getString('textAlignment');
-  if (saved === 'right' || saved === 'justify') return saved;
-  return 'right';
-};
-
-// ─── Interface ────────────────────────────────────────────────
-
 const loadThemeMode = (): ThemeMode => {
   const saved = storage.getString('themeMode');
   return saved === 'light' ? 'light' : 'dark';
@@ -50,7 +42,6 @@ const loadThemeMode = (): ThemeMode => {
 interface SettingsState {
   notifications: NotificationSettings;
   athkarFontSize: number;
-  textAlignment: 'right' | 'justify';
   themeMode: ThemeMode;
   updateNotificationSetting: (
     key: keyof NotificationSettings,
@@ -58,7 +49,6 @@ interface SettingsState {
   ) => void;
   rescheduleAllNotifications: () => Promise<void>;
   setAthkarFontSize: (size: number) => void;
-  setTextAlignment: (alignment: 'right' | 'justify') => void;
   setThemeMode: (mode: ThemeMode) => void;
   clearStore: () => Promise<void>;
   reconcileNotificationPermission: () => Promise<boolean>;
@@ -69,7 +59,6 @@ interface SettingsState {
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   notifications:  loadNotificationSettings(),
   athkarFontSize: loadFontSize(),
-  textAlignment:  loadTextAlignment(),
   themeMode:      loadThemeMode(),
 
   updateNotificationSetting: (
@@ -105,11 +94,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ athkarFontSize: size });
   },
 
-  setTextAlignment: (alignment: 'right' | 'justify') => {
-    storage.set('textAlignment', alignment);
-    set({ textAlignment: alignment });
-  },
-
   setThemeMode: (mode: ThemeMode) => {
     storage.set('themeMode', mode);
     set({ themeMode: mode });
@@ -120,7 +104,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({
       notifications: DEFAULT_NOTIFICATION_SETTINGS,
       athkarFontSize: 24,
-      textAlignment: 'right',
       themeMode: 'dark',
     });
     await scheduleAllNotifications(DEFAULT_NOTIFICATION_SETTINGS);
