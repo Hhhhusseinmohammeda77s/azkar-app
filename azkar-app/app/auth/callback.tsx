@@ -19,7 +19,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { spacing, radius, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { completeAuthRedirect } from '@/utils/authCallback';
+import { arabicAuthErrorMessage, completeAuthRedirect } from '@/utils/authCallback';
 
 const CallbackScreen = () => {
   const { colors, glassStyles, createStyles } = useAppTheme();
@@ -63,9 +63,7 @@ const CallbackScreen = () => {
           }
         })
         .catch((error: unknown) => {
-          setErrorMsg(
-            error instanceof Error ? error.message : 'تعذر إتمام التأكيد. حاول مرة أخرى.'
-          );
+          setErrorMsg(arabicAuthErrorMessage(error));
           setProcessing(false);
         });
     },

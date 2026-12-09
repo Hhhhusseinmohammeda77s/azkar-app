@@ -1,86 +1,92 @@
 // store/useStreakStore.ts
-// نظام السلسلة والتحليلات — Zustand + MMKV مستقل تماماً
+// إحصاءات محلية صادقة: اليوم المكتمل = الصباح + المساء.
 
 import { create } from 'zustand';
 import { createMMKV } from 'react-native-mmkv';
 import { loadOwnedValue, saveOwnedValue, removeOwnedValue } from '@/utils/localOwnerStorage';
 
-// ─── MMKV Instance (مستقل عن كل المخازن الأخرى) ──────────────
 const storage = createMMKV({ id: 'streak-storage' });
-
-// ─── Date Helpers ─────────────────────────────────────────────
-const getTodayString = (): string => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
-
-const getDateNDaysAgo = (n: number): string => {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
-
-const getYesterdayString = (fromDate?: string): string => {
-  const d = fromDate ? new Date(fromDate + 'T12:00:00') : new Date();
-  d.setDate(d.getDate() - 1);
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
-
-const getDaysDiff = (dateA: string, dateB: string): number => {
-  const a = new Date(dateA + 'T00:00:00');
-  const b = new Date(dateB + 'T00:00:00');
-  return Math.round((b.getTime() - a.getTime()) / (1000 * 60 * 60 * 24));
-};
-
-const getLast7DayStrings = (): string[] => {
-  const days: string[] = [];
-  for (let i = 0; i < 7; i++) {
-    days.push(getDateNDaysAgo(i));
-  }
-  return days;
-};
-
 const ARABIC_DAYS = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const STRENGTH_WINDOW_DAYS = 28;
+const MISSED_DAY_FACTOR = 0.9;
+const MAX_YESTERDAY_REPAIRS_PER_MONTH = 2;
 
-const getDayLabel = (dateStr: string): string => {
-  const d = new Date(dateStr + 'T12:00:00');
-  return ARABIC_DAYS[d.getDay()];
+export const toLocalDateString = (date: Date): string => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 };
 
-// ─── Prune history to last 90 days ────────────────────────────
-const pruneHistory = (
-  history: Record<string, { morning: boolean; evening: boolean; sleep: boolean }>
-): Record<string, { morning: boolean; evening: boolean; sleep: boolean }> => {
-  const cutoff = getDateNDaysAgo(90);
-  for (const date in history) {
-    if (date < cutoff) {
-      delete history[date];
-    }
+export const getTodayString = (): string => toLocalDateString(new Date());
+
+export const getDateNDaysAgo = (n: number): string => {
+  const date = new Date();
+  date.setHours(12, 0, 0, 0);
+  date.setDate(date.getDate() - n);
+  return toLocalDateString(date);
+};
+
+export const getDateNDaysBefore = (dateString: string, n: number): string => {
+  const date = new Date(`${dateString}T12:00:00`);
+  date.setDate(date.getDate() - n);
+  return toLocalDateString(date);
+};
+
+const getDayLabel = (dateString: string): string =>
+  ARABIC_DAYS[new Date(`${dateString}T12:00:00`).getDay()];
+
+const isFullDay = (record?: DayCompletion): boolean =>
+  record?.morning === true && record?.evening === true;
+
+const isPartialDay = (record?: DayCompletion): boolean =>
+  !isFullDay(record) && (record?.morning === true || record?.evening === true);
+
+const pruneHistory = (history: Record<string, DayCompletion>): Record<string, DayCompletion> => {
+  const cutoff = getDateNDaysAgo(365);
+  return Object.fromEntries(Object.entries(history).filter(([date]) => date >= cutoff));
+};
+
+const getGraceKey = (dateString: string): string => dateString.slice(0, 7);
+
+export const isGraceAvailable = (graceUsedDates: string[], today = getTodayString()): boolean =>
+  !graceUsedDates.some((date) => getGraceKey(date) === getGraceKey(today));
+
+export const calculateStreakStrength = (
+  history: Record<string, DayCompletion>,
+  today = getTodayString(),
+): number => {
+  let strength = 0;
+  for (let i = STRENGTH_WINDOW_DAYS - 1; i >= 0; i--) {
+    const record = history[getDateNDaysBefore(today, i)];
+    strength = isFullDay(record)
+      ? strength + (100 - strength) / STRENGTH_WINDOW_DAYS
+      : strength * MISSED_DAY_FACTOR;
   }
-  return history;
+  return Math.round(strength);
 };
 
-// ─── Interface ────────────────────────────────────────────────
-interface DayCompletion {
+export interface DayCompletion {
   morning: boolean;
   evening: boolean;
   sleep: boolean;
 }
 
-interface WeeklyDayStats {
+export type DayCompletionStatus = 'empty' | 'partial' | 'complete';
+
+export interface WeeklyDay {
   date: string;
   dayLabel: string;
-  completedWards: number;
+  morning: boolean;
+  evening: boolean;
+  sleep: boolean;
   completed: boolean;
+  partial: boolean;
+  status: DayCompletionStatus;
+}
+
+interface WeeklyDayStats extends WeeklyDay {
+  completedWards: number;
 }
 
 interface WeeklyStats {
@@ -98,24 +104,31 @@ interface StreakState {
   currentStreak: number;
   longestStreak: number;
   lastCompletedDate: string | null;
-  totalDaysCompleted: number;
+  firstUseDate: string | null;
   completionHistory: Record<string, DayCompletion>;
   graceUsedDates: string[];
+  repairedYesterdayDates: string[];
   totalAthkarCount: number;
 
-  // Actions
   markCategoryComplete: (category: 'morning' | 'evening' | 'sleep', date: string) => void;
   addToTotalCount: (count: number) => void;
   checkStreakOnAppOpen: () => void;
   getTodayCompletion: () => DayCompletion;
-  getWeeklyData: () => Array<{
-    date: string;
-    dayLabel: string;
-    completed: boolean;
-  }>;
+  getWeeklyData: () => WeeklyDay[];
   getMonthlyCompletionRate: () => number;
+  getMonthlyStats: () => { completedDays: number; elapsedDays: number; rate: number };
+  getStreakStrength: () => number;
+  getGraceStatus: () => { available: boolean; usedDate: string | null; explanation: string };
+  getYesterdayRepairStatus: () => {
+    canRepair: boolean;
+    alreadyCompleted: boolean;
+    usedThisMonth: number;
+    remainingThisMonth: number;
+    reason: string | null;
+  };
+  repairYesterday: () => boolean;
   getWeeklyStats: () => WeeklyStats;
-  // استقبال بيانات مدمجة من السحابة مع حفظها في MMKV (setState وحده لا يحفظ)
+  // firstUseDate والإصلاحات محليان حتى يُضافا إلى مخطط المزامنة.
   hydrateFromCloud: (data: {
     totalAthkarCount: number;
     currentStreak: number;
@@ -128,259 +141,315 @@ interface StreakState {
   hydrateForOwner: () => void;
 }
 
-// ─── Load from MMKV ───────────────────────────────────────────
-const loadFromStorage = (): Partial<StreakState> =>
-  loadOwnedValue(storage, 'streakData', {});
+interface PersistedStreakData {
+  currentStreak?: number;
+  longestStreak?: number;
+  lastCompletedDate?: string | null;
+  firstUseDate?: string | null;
+  completionHistory?: Record<string, DayCompletion>;
+  graceUsedDates?: string[];
+  repairedYesterdayDates?: string[];
+  totalAthkarCount?: number;
+}
 
-const persistToStorage = (data: Partial<StreakState>) => {
-  saveOwnedValue(storage, 'streakData', data);
-};
+const loadFromStorage = (): PersistedStreakData =>
+  loadOwnedValue<PersistedStreakData>(storage, 'streakData', {});
 
-// ─── Store ────────────────────────────────────────────────────
-const savedData = loadFromStorage();
+const initialSavedData = loadFromStorage();
+const initialFirstUseDate = initialSavedData.firstUseDate ?? getTodayString();
 
-export const useStreakStore = create<StreakState>((set, get) => ({
-  currentStreak: savedData.currentStreak ?? 0,
-  longestStreak: savedData.longestStreak ?? 0,
-  lastCompletedDate: savedData.lastCompletedDate ?? null,
-  totalDaysCompleted: savedData.totalDaysCompleted ?? 0,
-  completionHistory: savedData.completionHistory ?? {},
-  graceUsedDates: savedData.graceUsedDates ?? [],
-  totalAthkarCount: savedData.totalAthkarCount ?? 0,
-
-  checkStreakOnAppOpen: () => {
-    const today = getTodayString();
-    const { lastCompletedDate, currentStreak, graceUsedDates } = get();
-
-    if (!lastCompletedDate) return; // مستخدم جديد
-
-    const daysDiff = getDaysDiff(lastCompletedDate, today);
-
-    if (daysDiff === 0) return; // نفس اليوم
-    if (daysDiff === 1) return; // أمس مكتمل، السلسلة سليمة
-
-    if (daysDiff === 2) {
-      // فاته يوم واحد — تحقق من فترة السماح
-      const recentWeekDates = getLast7DayStrings();
-      const graceUsedThisWeek = graceUsedDates.some(d =>
-        recentWeekDates.includes(d)
-      );
-      if (!graceUsedThisWeek) {
-        // تطبيق السماح بصمت
-        const newGraceUsed = [...graceUsedDates, lastCompletedDate];
-        set({ graceUsedDates: newGraceUsed });
-        persistToStorage({ ...get(), graceUsedDates: newGraceUsed });
-        return; // السلسلة نجت
-      }
-    }
-
-    // daysDiff >= 2 (أو السماح مستنفد) — كسر السلسلة
-    set({
-      currentStreak: 0,
-      lastCompletedDate: null,
+export const useStreakStore = create<StreakState>((set, get) => {
+  const persist = (state: StreakState) => {
+    saveOwnedValue(storage, 'streakData', {
+      currentStreak: state.currentStreak,
+      longestStreak: state.longestStreak,
+      lastCompletedDate: state.lastCompletedDate,
+      firstUseDate: state.firstUseDate,
+      completionHistory: state.completionHistory,
+      graceUsedDates: state.graceUsedDates,
+      repairedYesterdayDates: state.repairedYesterdayDates,
+      totalAthkarCount: state.totalAthkarCount,
     });
-    persistToStorage({ ...get() });
-  },
+  };
 
-  markCategoryComplete: (category, date) => {
-    set(state => {
-      const history = pruneHistory({ ...state.completionHistory });
-      const dayRecord = history[date] ?? { morning: false, evening: false, sleep: false };
+  const update = (changes: Partial<StreakState>) => {
+    set(changes);
+    persist(get());
+  };
 
-      // تجنب التسجيل المتكرر
-      if (dayRecord[category]) return state;
+  return {
+    currentStreak: initialSavedData.currentStreak ?? 0,
+    longestStreak: initialSavedData.longestStreak ?? 0,
+    lastCompletedDate: initialSavedData.lastCompletedDate ?? null,
+    firstUseDate: initialFirstUseDate,
+    completionHistory: initialSavedData.completionHistory ?? {},
+    graceUsedDates: initialSavedData.graceUsedDates ?? [],
+    repairedYesterdayDates: initialSavedData.repairedYesterdayDates ?? [],
+    totalAthkarCount: initialSavedData.totalAthkarCount ?? 0,
 
-      history[date] = { ...dayRecord, [category]: true };
+    checkStreakOnAppOpen: () => {
+      const today = getTodayString();
+      const state = get();
+      if (!state.firstUseDate || state.firstUseDate > today) {
+        update({ firstUseDate: today });
+        return;
+      }
+      if (!state.lastCompletedDate) return;
 
-      let newStreak = state.currentStreak;
-      let newLongest = state.longestStreak;
-      let newTotal = state.totalDaysCompleted;
-      let newLastCompleted = state.lastCompletedDate;
+      const lastCompletedDate = state.lastCompletedDate;
+      if (lastCompletedDate >= today) return;
+      const yesterday = getDateNDaysBefore(today, 1);
+      if (lastCompletedDate === yesterday) return;
 
-      // السلسلة والتقدم اليومي يعتمدان على إتمام أذكار الصباح والمساء معاً
-      const isDayFullyCompleted = history[date].morning && history[date].evening;
-      const wasDayAlreadyCompleted = dayRecord.morning && dayRecord.evening;
-
-      if (isDayFullyCompleted && !wasDayAlreadyCompleted) {
-        const yesterday = getYesterdayString(date);
-        // فجوة يومين يغطيها السماح: checkStreakOnAppOpen يسجّل lastCompletedDate في
-        // graceUsedDates عند تطبيق السماح، فالسلسلة تستمر (قبل الإصلاح كان يعود إلى 1 دائماً)
-        const gapDays = state.lastCompletedDate
-          ? getDaysDiff(state.lastCompletedDate, date)
-          : null;
-        const graceCoversGap =
-          gapDays === 2 &&
-          state.lastCompletedDate !== null &&
-          state.graceUsedDates.includes(state.lastCompletedDate);
-        const streakContinues =
-          state.lastCompletedDate === yesterday ||
-          state.lastCompletedDate === date ||
-          graceCoversGap;
-
-        newStreak = streakContinues ? state.currentStreak + 1 : 1;
-        newLongest = Math.max(newStreak, state.longestStreak);
-        newTotal = state.totalDaysCompleted + 1;
-        newLastCompleted = date;
+      const missedDate = getDateNDaysBefore(today, 1);
+      const graceAlreadyRecorded = state.graceUsedDates.includes(missedDate);
+      const nextDayIsRecorded = isFullDay(state.completionHistory[missedDate]);
+      if (
+        lastCompletedDate === getDateNDaysBefore(today, 2) &&
+        !nextDayIsRecorded &&
+        (graceAlreadyRecorded || isGraceAvailable(state.graceUsedDates, today))
+      ) {
+        // يحمي السماح سلسلة الأمس حتى إكمال اليوم؛ لا يضيف يومًا مكتملًا وهميًا.
+        if (!graceAlreadyRecorded) {
+          update({ graceUsedDates: [...state.graceUsedDates, missedDate] });
+        }
+        return;
       }
 
-      const updated = {
-        completionHistory: history,
-        currentStreak: newStreak,
-        longestStreak: newLongest,
-        totalDaysCompleted: newTotal,
-        lastCompletedDate: newLastCompleted,
-        graceUsedDates: state.graceUsedDates,
-        totalAthkarCount: state.totalAthkarCount,
+      update({ currentStreak: 0, lastCompletedDate: null });
+    },
+
+    markCategoryComplete: (category, date) => {
+      const state = get();
+      const today = getTodayString();
+      if (date > today) return;
+      const dayRecord = state.completionHistory[date] ?? {
+        morning: false,
+        evening: false,
+        sleep: false,
       };
+      if (dayRecord[category]) return;
 
-      persistToStorage(updated);
-      return updated;
-    });
-  },
-
-  addToTotalCount: (count: number) => {
-    set(state => {
-      const newTotal = state.totalAthkarCount + count;
-      const updated = { ...state, totalAthkarCount: newTotal };
-      persistToStorage(updated);
-      return { totalAthkarCount: newTotal };
-    });
-  },
-
-  getTodayCompletion: (): DayCompletion => {
-    const today = getTodayString();
-    const { completionHistory } = get();
-    return completionHistory[today] ?? { morning: false, evening: false, sleep: false };
-  },
-
-  getWeeklyData: () => {
-    const { completionHistory } = get();
-    const days: Array<{ date: string; dayLabel: string; completed: boolean }> = [];
-
-    const todayVal = new Date();
-    const todayDayOfWeek = todayVal.getDay();
-
-    for (let i = 6; i >= 0; i--) {
-      const date = getDateNDaysAgo(i);
-      const dayRecord = completionHistory[date];
-      const dayOfWeekIndex = (todayDayOfWeek - i + 7) % 7;
-      days.push({
-        date,
-        dayLabel: ARABIC_DAYS[dayOfWeekIndex],
-        completed: dayRecord?.morning === true && dayRecord?.evening === true,
+      const history = pruneHistory({
+        ...state.completionHistory,
+        [date]: { ...dayRecord, [category]: true },
       });
-    }
+      let currentStreak = state.currentStreak;
+      let longestStreak = state.longestStreak;
+      let lastCompletedDate = state.lastCompletedDate;
+      const graceUsedDates = [...state.graceUsedDates];
 
-    return days;
-  },
+      if (isFullDay(history[date]) && !isFullDay(dayRecord)) {
+        const previousDate = getDateNDaysBefore(date, 1);
+        const graceCoversPreviousDay =
+          isFullDay(history[getDateNDaysBefore(date, 2)]) &&
+          graceUsedDates.includes(previousDate);
+        const continues =
+          (lastCompletedDate === previousDate && currentStreak > 0) ||
+          (lastCompletedDate === date && currentStreak > 0) ||
+          (graceCoversPreviousDay && currentStreak > 0);
+        currentStreak = continues ? currentStreak + 1 : 1;
+        longestStreak = Math.max(longestStreak, currentStreak);
+        if (!lastCompletedDate || date >= lastCompletedDate) lastCompletedDate = date;
+      }
 
-  getWeeklyStats: (): WeeklyStats => {
-    const { completionHistory } = get();
-    const days: WeeklyDayStats[] = [];
-    let completedWards = 0;
-    let completedDays = 0;
-    let bestDay: WeeklyDayStats | null = null;
+      update({
+        firstUseDate: state.firstUseDate && state.firstUseDate <= today
+          ? state.firstUseDate
+          : today,
+        completionHistory: history,
+        currentStreak,
+        longestStreak,
+        lastCompletedDate,
+        graceUsedDates,
+      });
+    },
 
-    // الأيام مرتبة من الأقدم إلى الأحدث؛ عند التعادل يبقى اليوم الأحدث.
-    for (let i = 6; i >= 0; i--) {
-      const date = getDateNDaysAgo(i);
-      const record = completionHistory[date];
-      const wards = Number(record?.morning === true) +
-        Number(record?.evening === true) +
-        Number(record?.sleep === true);
-      const day: WeeklyDayStats = {
-        date,
-        dayLabel: getDayLabel(date),
-        completedWards: wards,
-        completed: record?.morning === true && record?.evening === true,
+    addToTotalCount: (count) => {
+      update({ totalAthkarCount: get().totalAthkarCount + count });
+    },
+
+    getTodayCompletion: () =>
+      get().completionHistory[getTodayString()] ?? { morning: false, evening: false, sleep: false },
+
+    getWeeklyData: () => {
+      const history = get().completionHistory;
+      const days: WeeklyDay[] = [];
+      for (let i = 6; i >= 0; i--) {
+        const date = getDateNDaysAgo(i);
+        const record = history[date];
+        days.push({
+          date,
+          dayLabel: getDayLabel(date),
+          morning: record?.morning === true,
+          evening: record?.evening === true,
+          sleep: record?.sleep === true,
+          completed: isFullDay(record),
+          partial: isPartialDay(record),
+          status: isFullDay(record) ? 'complete' : isPartialDay(record) ? 'partial' : 'empty',
+        });
+      }
+      return days;
+    },
+
+    getMonthlyStats: () => {
+      const { completionHistory, firstUseDate } = get();
+      const today = getTodayString();
+      const monthStart = `${today.slice(0, 8)}01`;
+      if (!firstUseDate || firstUseDate > today || monthStart > today) {
+        return { completedDays: 0, elapsedDays: 0, rate: 0 };
+      }
+
+      const start = firstUseDate > monthStart ? firstUseDate : monthStart;
+      const elapsedDays = Number(today.slice(8)) - Number(start.slice(8)) + 1;
+      let completedDays = 0;
+      for (let i = 0; i < elapsedDays; i++) {
+        if (isFullDay(completionHistory[getDateNDaysBefore(today, i)])) completedDays++;
+      }
+      return {
+        completedDays,
+        elapsedDays,
+        rate: Math.round((completedDays / elapsedDays) * 100),
       };
-      days.push(day);
-      completedWards += wards;
-      if (day.completed) completedDays++;
-      if (bestDay === null || day.completedWards >= bestDay.completedWards) {
-        bestDay = day;
+    },
+
+    getMonthlyCompletionRate: () => get().getMonthlyStats().rate,
+
+    getStreakStrength: () => calculateStreakStrength(get().completionHistory),
+
+    getGraceStatus: () => {
+      const today = getTodayString();
+      const usedDate = get().graceUsedDates.find(
+        (date) => getGraceKey(date) === getGraceKey(today),
+      ) ?? null;
+      return {
+        available: usedDate === null,
+        usedDate,
+        explanation: 'يوم سماح واحد كل شهر يحمي السلسلة عند فوات يوم كامل، ولا يُحسب يومًا مكتملًا.',
+      };
+    },
+
+    getYesterdayRepairStatus: () => {
+      const state = get();
+      const today = getTodayString();
+      const yesterday = getDateNDaysAgo(1);
+      const usedThisMonth = state.repairedYesterdayDates.filter(
+        (date) => getGraceKey(date) === getGraceKey(today),
+      ).length;
+      const remainingThisMonth = Math.max(0, MAX_YESTERDAY_REPAIRS_PER_MONTH - usedThisMonth);
+      const alreadyCompleted = isFullDay(state.completionHistory[yesterday]);
+      const beforeFirstUse = state.firstUseDate !== null && yesterday < state.firstUseDate;
+      const canRepair = !alreadyCompleted && !beforeFirstUse && remainingThisMonth > 0;
+      let reason: string | null = null;
+      if (alreadyCompleted) reason = 'الأمس مكتمل بالفعل.';
+      else if (beforeFirstUse) reason = 'الأمس يسبق أول استخدام مسجل للتطبيق.';
+      else if (remainingThisMonth === 0) reason = 'استخدمت إصلاحَي الأمس المتاحين هذا الشهر.';
+      return { canRepair, alreadyCompleted, usedThisMonth, remainingThisMonth, reason };
+    },
+
+    repairYesterday: () => {
+      const state = get();
+      if (!state.getYesterdayRepairStatus().canRepair) return false;
+      const yesterday = getDateNDaysAgo(1);
+      state.markCategoryComplete('morning', yesterday);
+      state.markCategoryComplete('evening', yesterday);
+      update({
+        repairedYesterdayDates: [...get().repairedYesterdayDates, yesterday],
+      });
+      return true;
+    },
+
+    getWeeklyStats: () => {
+      const history = get().completionHistory;
+      const days: WeeklyDayStats[] = [];
+      let completedWards = 0;
+      let completedDays = 0;
+      let bestDay: WeeklyDayStats | null = null;
+
+      for (let i = 6; i >= 0; i--) {
+        const date = getDateNDaysAgo(i);
+        const record = history[date];
+        const completedWardsForDay = Number(record?.morning === true) +
+          Number(record?.evening === true) + Number(record?.sleep === true);
+        const day: WeeklyDayStats = {
+          date,
+          dayLabel: getDayLabel(date),
+          morning: record?.morning === true,
+          evening: record?.evening === true,
+          sleep: record?.sleep === true,
+          completedWards: completedWardsForDay,
+          completed: isFullDay(record),
+          partial: isPartialDay(record),
+          status: isFullDay(record) ? 'complete' : isPartialDay(record) ? 'partial' : 'empty',
+        };
+        days.push(day);
+        completedWards += completedWardsForDay;
+        if (day.completed) completedDays++;
+        if (bestDay === null || completedWardsForDay >= bestDay.completedWards) bestDay = day;
       }
-    }
 
-    let previousWards = 0;
-    let previousDays = 0;
-    let hasPreviousWeekData = false;
-    for (let i = 13; i >= 7; i--) {
-      const record = completionHistory[getDateNDaysAgo(i)];
-      if (!record) continue;
-      hasPreviousWeekData = true;
-      previousWards += Number(record.morning === true) +
-        Number(record.evening === true) +
-        Number(record.sleep === true);
-      if (record.morning === true && record.evening === true) previousDays++;
-    }
-
-    return {
-      days,
-      completedWards,
-      completedDays,
-      bestDay,
-      previousWeek: hasPreviousWeekData
-        ? { completedWards: previousWards, completedDays: previousDays }
-        : null,
-    };
-  },
-
-  getMonthlyCompletionRate: (): number => {
-    const { completionHistory } = get();
-    let completedDays = 0;
-
-    for (let i = 0; i < 30; i++) {
-      const date = getDateNDaysAgo(i);
-      const record = completionHistory[date];
-      if (record?.morning && record?.evening) {
-        completedDays++;
+      let previousWards = 0;
+      let previousDays = 0;
+      let hasPreviousWeekData = false;
+      for (let i = 13; i >= 7; i--) {
+        const record = history[getDateNDaysAgo(i)];
+        if (!record) continue;
+        hasPreviousWeekData = true;
+        previousWards += Number(record.morning) + Number(record.evening) + Number(record.sleep);
+        if (isFullDay(record)) previousDays++;
       }
-    }
 
-    return Math.round((completedDays / 30) * 100);
-  },
+      return {
+        days,
+        completedWards,
+        completedDays,
+        bestDay,
+        previousWeek: hasPreviousWeekData
+          ? { completedWards: previousWards, completedDays: previousDays }
+          : null,
+      };
+    },
 
-  hydrateFromCloud: (data) => {
-    const updated = {
-      totalAthkarCount: data.totalAthkarCount,
-      currentStreak: data.currentStreak,
-      longestStreak: data.longestStreak,
-      lastCompletedDate: data.lastCompletedDate,
-      totalDaysCompleted: get().totalDaysCompleted,
-      completionHistory: pruneHistory({ ...data.completionHistory }),
-      graceUsedDates: data.graceUsedDates,
-    };
-    persistToStorage(updated);
-    set(updated);
-  },
+    hydrateFromCloud: (data) => {
+      update({
+        totalAthkarCount: data.totalAthkarCount,
+        currentStreak: data.currentStreak,
+        longestStreak: data.longestStreak,
+        lastCompletedDate: data.lastCompletedDate,
+        completionHistory: pruneHistory({ ...data.completionHistory }),
+        graceUsedDates: data.graceUsedDates,
+      });
+    },
 
-  clearStore: () => {
-    removeOwnedValue(storage, 'streakData');
-    set({
-      currentStreak: 0,
-      longestStreak: 0,
-      lastCompletedDate: null,
-      totalDaysCompleted: 0,
-      completionHistory: {},
-      graceUsedDates: [],
-      totalAthkarCount: 0,
-    });
-  },
+    clearStore: () => {
+      removeOwnedValue(storage, 'streakData');
+      const today = getTodayString();
+      set({
+        currentStreak: 0,
+        longestStreak: 0,
+        lastCompletedDate: null,
+        firstUseDate: today,
+        completionHistory: {},
+        graceUsedDates: [],
+        repairedYesterdayDates: [],
+        totalAthkarCount: 0,
+      });
+      persist(get());
+    },
 
-  hydrateForOwner: () => {
-    const saved = loadFromStorage();
-    set({
-      currentStreak: saved.currentStreak ?? 0,
-      longestStreak: saved.longestStreak ?? 0,
-      lastCompletedDate: saved.lastCompletedDate ?? null,
-      totalDaysCompleted: saved.totalDaysCompleted ?? 0,
-      completionHistory: saved.completionHistory ?? {},
-      graceUsedDates: saved.graceUsedDates ?? [],
-      totalAthkarCount: saved.totalAthkarCount ?? 0,
-    });
-  },
-}));
-
-// تصدير دوال التاريخ لاستخدامها في ملفات أخرى
-export { getTodayString, getDateNDaysAgo };
+    hydrateForOwner: () => {
+      const saved = loadFromStorage();
+      set({
+        currentStreak: saved.currentStreak ?? 0,
+        longestStreak: saved.longestStreak ?? 0,
+        lastCompletedDate: saved.lastCompletedDate ?? null,
+        firstUseDate: saved.firstUseDate ?? getTodayString(),
+        completionHistory: saved.completionHistory ?? {},
+        graceUsedDates: saved.graceUsedDates ?? [],
+        repairedYesterdayDates: saved.repairedYesterdayDates ?? [],
+        totalAthkarCount: saved.totalAthkarCount ?? 0,
+      });
+      persist(get());
+    },
+  };
+});

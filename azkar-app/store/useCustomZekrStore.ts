@@ -27,6 +27,10 @@ export interface CustomZekrState {
   // حجم خط مخصص لذكر بعينه (يتغلب على الـ global)
   localFontOverrides: Record<string, number>;
 
+  // Wave 3 (Toast undo): آخر ذكر محذوف مع عدّ اليوم — في الذاكرة فقط،
+  // لأن نافذة التراجع 5 ثوانٍ.
+  lastDeleted: { id: string; zekr: Zekr | null; progress: number } | null;
+
   // Actions
   addCustomZekr: (category: string, zekr: Omit<Zekr, 'category'>) => void;
   editZekr: (id: string, changes: Partial<Zekr>) => void;
@@ -61,6 +65,7 @@ export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
   editedAthkar:      load<Record<string, Partial<Zekr>>>('editedAthkar', {}),
   deletedAthkar:     load<Record<string, boolean>>('deletedAthkar', {}),
   localFontOverrides: load<Record<string, number>>('localFontOverrides', {}),
+  lastDeleted: null,
 
   addCustomZekr: (category, zekrData) => {
     const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -91,23 +96,45 @@ export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
     delete localFontOverrides[id];
     save('localFontOverrides', localFontOverrides);
     removeReferencesForIds([id]);
+    // Wave 3 (undo): التقط السجل وعدّ اليوم قبل الحذف، ليعيدهما التراجع.
+    const progress = useTasbeehStore.getState().getProgress(id);
+    const zekr = id.startsWith('custom-') ? get().customAthkar[id] ?? null : null;
+    const lastDeleted = { id, zekr, progress };
     removeProgressForIds([id]);
 
     if (id.startsWith('custom-')) {
-      // حذف فعلي للأذكار المخصصة
+      // حذف فعلي للأذكار المخصصة — السجل محفوظ في lastDeleted للتراجع.
       const updated = { ...get().customAthkar };
       delete updated[id];
       save('customAthkar', updated);
-      set({ customAthkar: updated, localFontOverrides });
+      set({ customAthkar: updated, localFontOverrides, lastDeleted });
     } else {
       // إخفاء الأذكار الأصلية
       const updated = { ...get().deletedAthkar, [id]: true };
       save('deletedAthkar', updated);
-      set({ deletedAthkar: updated, localFontOverrides });
+      set({ deletedAthkar: updated, localFontOverrides, lastDeleted });
     }
   },
 
   restoreZekr: (id) => {
+    const snapshot = get().lastDeleted;
+    if (snapshot && snapshot.id === id) {
+      if (snapshot.zekr) {
+        // ذكر مخصص: أعد السجل إلى customAthkar.
+        const customAthkar = { ...get().customAthkar, [id]: snapshot.zekr };
+        save('customAthkar', customAthkar);
+        set({ customAthkar, lastDeleted: null });
+      } else {
+        // ذكر أصلي: ألغِ إخفاءه.
+        const updated = { ...get().deletedAthkar };
+        delete updated[id];
+        save('deletedAthkar', updated);
+        set({ deletedAthkar: updated, lastDeleted: null });
+      }
+      useTasbeehStore.getState().restoreProgress(id, snapshot.progress);
+      return;
+    }
+    // احتياطي: إلغاء إخفاء ذكر أصلي حُذف قبل وجود اللقطة.
     const updated = { ...get().deletedAthkar };
     delete updated[id];
     save('deletedAthkar', updated);

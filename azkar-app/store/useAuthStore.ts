@@ -3,7 +3,7 @@ import { createMMKV } from 'react-native-mmkv';
 import { AppState } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import { supabase } from '@/utils/supabase';
-import { AUTH_REDIRECT_URL, completeAuthRedirect } from '@/utils/authCallback';
+import { AUTH_REDIRECT_URL, arabicAuthErrorMessage, completeAuthRedirect } from '@/utils/authCallback';
 import { useStreakStore } from './useStreakStore';
 import { useTasbeehStore } from './useTasbeehStore';
 import { useCustomZekrStore } from './useCustomZekrStore';
@@ -184,7 +184,16 @@ const scheduleSync = () => {
 };
 
 const networkError = (error: unknown): AuthError => {
-  if (error instanceof Error && 'status' in error) return error as AuthError;
+  const status = typeof error === 'object' && error !== null && 'status' in error
+    ? error.status
+    : undefined;
+  if ((typeof status === 'number' && status !== 0) || (error instanceof Error && 'code' in error)) {
+    return {
+      name: 'AuthApiError',
+      message: arabicAuthErrorMessage(error),
+      status: typeof status === 'number' && status !== 0 ? status : 400,
+    } as AuthError;
+  }
   return {
     name: 'AuthRetryableFetchError',
     message: 'تعذر الاتصال بالخادم. تحقق من الإنترنت وحاول مرة أخرى.',
@@ -325,6 +334,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   signOut: async () => {
     set({ loading: true });
     try {
+      if (activeSyncUserId) await queueSync(activeSyncUserId, false);
       const { error } = await supabase.auth.signOut();
       if (error) return { error };
       activeSyncUserId = null;

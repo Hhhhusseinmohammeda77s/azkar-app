@@ -11,6 +11,7 @@ import { useAppTheme } from '@/hooks/useAppTheme';
 import { getTodayDateString, getMergedAthkar } from '@/utils/athkarHelpers';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { useCustomZekrStore } from '@/store/useCustomZekrStore';
+import { pluralize } from '@/utils/pluralize';
 
 interface CategoryCardProps {
   category: string;
@@ -18,7 +19,7 @@ interface CategoryCardProps {
 }
 
 export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
-  ({ category }) => {
+  ({ category, groupColor }) => {
     const { colors, glassStyles, createStyles } = useAppTheme();
     const styles = createStyles(createScreenStyles);
     const router = useRouter();
@@ -107,9 +108,16 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
               glassStyles.glassPanel,
               pressed && { opacity: 0.85 },
               isCompleted && styles.cardCompleted,
+              // E27: groupColor is the group's accent color (approved in groups.ts)
+              { borderLeftWidth: 3, borderLeftColor: groupColor },
             ]}
             accessible={true}
-            accessibilityLabel={`${category}، ${athkarCount} ذكر`}
+            accessibilityLabel={`${category}، ${pluralize(athkarCount, {
+              one: 'ذكر',
+              two: 'ذكران',
+              few: 'أذكار',
+              many: 'ذكرًا',
+            })}`}
             accessibilityRole="button"
           >
             <View style={styles.textContainer}>
@@ -118,7 +126,12 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
               </Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: 4 }}>
                 <Text style={styles.subtitle}>
-                  {athkarCount} ذكر
+                  {pluralize(athkarCount, {
+                    one: 'ذكر',
+                    two: 'ذكران',
+                    few: 'أذكار',
+                    many: 'ذكرًا',
+                  })}
                 </Text>
                 {visits > 0 && (
                   <Text style={[styles.subtitle, { fontSize: typography.sizes.xs }]}>

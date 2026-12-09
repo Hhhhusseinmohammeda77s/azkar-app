@@ -1,23 +1,22 @@
 // utils/athkarHelpers.ts
-// دوال مساعدة لمعالجة بيانات الأذكار
+// مصدر واحد لقائمة الأذكار المدمجة وتقدمها.
 
 import athkarData from '@/data/azkar_obj.json';
 import { Zekr, ZekrWithProgress } from '@/types/athkar';
 import type { CustomZekrState } from '@/store/useCustomZekrStore';
 import { usePreferenceStore } from '@/store/usePreferenceStore';
+import { useCustomZekrStore } from '@/store/useCustomZekrStore';
 
-// ─── استخراج أذكار فئة معينة ─────────────────────────────────
+type Customizations = Pick<CustomZekrState, 'customAthkar' | 'editedAthkar' | 'deletedAthkar'>;
 
-export const getAthkarByCategory = (category: string): Zekr[] => {
-  return (athkarData as Zekr[]).filter(
-    (zekr) => zekr.category === category
-  );
-};
+export const normalizeZekrCount = (count: number | '' | null | undefined): number | undefined =>
+  typeof count === 'number' && Number.isFinite(count) && count > 0 ? count : undefined;
 
-// ─── توليد ID فريد لكل ذكر ────────────────────────────────────
+export const getAthkarByCategory = (category: string): Zekr[] =>
+  (athkarData as Zekr[]).filter((zekr) => zekr.category === category);
+
 
 export const generateZekrId = (category: string, index: number): string => {
-  // الفهرس عالمي في مصدر البيانات، كما في getMergedAthkar والبحث.
   let remaining = index;
   const globalIndex = (athkarData as Zekr[]).findIndex((zekr) => {
     if (zekr.category !== category) return false;
@@ -25,8 +24,6 @@ export const generateZekrId = (category: string, index: number): string => {
   });
   return `json-${category}-${globalIndex >= 0 ? globalIndex : index}`;
 };
-
-// ─── تاريخ اليوم بصيغة YYYY-MM-DD ────────────────────────────
 
 export const getTodayDateString = (): string => {
   const now = new Date();
@@ -36,171 +33,109 @@ export const getTodayDateString = (): string => {
   return `${year}-${month}-${day}`;
 };
 
-// ─── بناء قائمة أذكار مع تقدم المستخدم ───────────────────────
+const withProgress = (
+  zekr: Zekr,
+  id: string,
+  dailyProgress: Record<string, number>,
+): ZekrWithProgress => {
+  const count = normalizeZekrCount(zekr.count);
+  const currentCount = dailyProgress[id] ?? 0;
+  return {
+    ...zekr,
+    id,
+    count,
+    currentCount,
+    isCompleted: currentCount >= (count ?? 1),
+  };
+};
 
 export const buildAthkarWithProgress = (
   category: string,
-  dailyProgress: Record<string, number>
-): ZekrWithProgress[] => {
-  const athkar = getAthkarByCategory(category);
-  return athkar.map((zekr, index) => {
-    const id = generateZekrId(category, index);
-    const currentCount = dailyProgress[id] ?? 0;
-    const targetCount = zekr.count > 0 ? zekr.count : 1;
-    return {
-      ...zekr,
-      id,
-      currentCount,
-      isCompleted: currentCount >= targetCount,
-    };
-  });
-};
-
-// ─── حساب نسبة الإتمام لفئة معينة ────────────────────────────
-
-export const getCategoryCompletionRatio = (
-  category: string,
-  dailyProgress: Record<string, number>
-): number => {
-  const athkar = getAthkarByCategory(category);
-  if (athkar.length === 0) return 0;
-
-  // ملاحظة: الـ ID يجب أن يطابق getMergedAthkar (الفهرس العالمي في JSON).
-  const completed = athkar.filter((_zekr, index) => {
-    const id = generateZekrId(category, index);
-    const currentCount = dailyProgress[id] ?? 0;
-    const targetCount = _zekr.count > 0 ? _zekr.count : 1;
-    return currentCount >= targetCount;
-  }).length;
-
-  return completed / athkar.length;
-};
-
-// ─── حساب نسبة الإتمام لمجموعة كاملة ─────────────────────────
-
-export const getGroupCompletionRatio = (
-  categories: readonly string[],
-  dailyProgress: Record<string, number>
-): number => {
-  if (categories.length === 0) return 0;
-
-  let totalAthkar = 0;
-  let completedAthkar = 0;
-
-  for (const category of categories) {
-    const athkar = getAthkarByCategory(category);
-    totalAthkar += athkar.length;
-    // ملاحظة: صيغة json-category-globalIndex تطابق getMergedAthkar.
-    completedAthkar += athkar.filter((_zekr, index) => {
-      const id = generateZekrId(category, index);
-      const currentCount = dailyProgress[id] ?? 0;
-      const targetCount = _zekr.count > 0 ? _zekr.count : 1;
-      return currentCount >= targetCount;
-    }).length;
-  }
-
-  if (totalAthkar === 0) return 0;
-  return completedAthkar / totalAthkar;
-};
-
-// ─── حساب عدد أذكار فئة معينة ─────────────────────────────────
-
-export const getCategoryAthkarCount = (category: string): number => {
-  return getAthkarByCategory(category).length;
-};
-
-// ─── كل الفئات الفريدة في البيانات ────────────────────────────
-
-export const getAllCategories = (): string[] => {
-  const categories = new Set<string>();
-  for (const zekr of athkarData as Zekr[]) {
-    categories.add(zekr.category);
-  }
-  return Array.from(categories);
-};
-
-// ─── دمج الأذكار الأصلية مع المخصصة ──────────────────────────
+  dailyProgress: Record<string, number>,
+): ZekrWithProgress[] =>
+  getAthkarByCategory(category).map((zekr, index) =>
+    withProgress(zekr, generateZekrId(category, index), dailyProgress),
+  );
 
 export const getMergedAthkar = (
   category: string,
   dailyProgress: Record<string, number>,
-  customStore: Pick<CustomZekrState, 'customAthkar' | 'editedAthkar' | 'deletedAthkar'>
+  customStore: Customizations,
 ): ZekrWithProgress[] => {
-  // 1. أذكار الـ JSON الأصلية مع تطبيق الحذف والتعديلات
   const baseAthkar = (athkarData as Zekr[])
-    .map((z, i) => {
-      if (z.category !== category) return null;
-      const id = `json-${category}-${i}`;
+    .map((zekr, globalIndex) => {
+      if (zekr.category !== category) return null;
+      const id = `json-${category}-${globalIndex}`;
       if (customStore.deletedAthkar[id]) return null;
-      const edits = customStore.editedAthkar[id] ?? {};
-      const merged = { ...z, ...edits };
-      const currentCount = dailyProgress[id] ?? 0;
-      const targetCount  = merged.count > 0 ? merged.count : 1;
-      return {
-        ...merged,
-        id,
-        currentCount,
-        isCompleted: currentCount >= targetCount,
-      } as ZekrWithProgress;
+      return withProgress({ ...zekr, ...customStore.editedAthkar[id] }, id, dailyProgress);
     })
-    .filter((z): z is ZekrWithProgress => z !== null);
+    .filter((zekr): zekr is ZekrWithProgress => zekr !== null);
 
-  // 2. الأذكار المضافة يدوياً لهذه الفئة
   const customForCategory = Object.entries(customStore.customAthkar)
-    .filter(([, z]) => z.category === category)
-    .map(([id, z]) => {
-      const currentCount = dailyProgress[id] ?? 0;
-      const targetCount  = z.count > 0 ? z.count : 1;
-      return {
-        ...z,
-        id,
-        currentCount,
-        isCompleted: currentCount >= targetCount,
-      } as ZekrWithProgress;
-    });
+    .filter(([, zekr]) => zekr.category === category)
+    .map(([id, zekr]) => withProgress(zekr, id, dailyProgress));
 
   const mergedList = [...baseAthkar, ...customForCategory];
-
-  // 3. تطبيق الترتيب المخصص إذا وجد
   const customOrders = usePreferenceStore.getState().customOrders[category];
-  if (customOrders && customOrders.length > 0) {
+  if (customOrders?.length) {
     const orderMap = new Map(customOrders.map((id, index) => [id, index]));
-    mergedList.sort((a, b) => {
-      const indexA = orderMap.has(a.id) ? orderMap.get(a.id)! : Infinity;
-      const indexB = orderMap.has(b.id) ? orderMap.get(b.id)! : Infinity;
-      return indexA - indexB;
-    });
+    mergedList.sort((a, b) =>
+      (orderMap.get(a.id) ?? Infinity) - (orderMap.get(b.id) ?? Infinity),
+    );
   }
-
   return mergedList;
 };
 
-// ─── استخراج الأذكار المفضلة ────────────────────────────────────
+const getMergedForRatio = (
+  category: string,
+  dailyProgress: Record<string, number>,
+): ZekrWithProgress[] => {
+  const { customAthkar, editedAthkar, deletedAthkar } = useCustomZekrStore.getState();
+  return getMergedAthkar(category, dailyProgress, { customAthkar, editedAthkar, deletedAthkar });
+};
+
+// التوقيعان ثابتان بعقد التكامل؛ المخزن يُقرأ داخليًا لتطابق شاشة الفئة.
+export const getCategoryCompletionRatio = (
+  category: string,
+  dailyProgress: Record<string, number>,
+): number => {
+  const athkar = getMergedForRatio(category, dailyProgress);
+  if (athkar.length === 0) return 0;
+  return athkar.filter((zekr) => zekr.isCompleted).length / athkar.length;
+};
+
+export const getGroupCompletionRatio = (
+  categories: readonly string[],
+  dailyProgress: Record<string, number>,
+): number => {
+  let total = 0;
+  let completed = 0;
+  for (const category of categories) {
+    const athkar = getMergedForRatio(category, dailyProgress);
+    total += athkar.length;
+    completed += athkar.filter((zekr) => zekr.isCompleted).length;
+  }
+  return total === 0 ? 0 : completed / total;
+};
+
+export const getCategoryAthkarCount = (category: string): number =>
+  getMergedForRatio(category, {}).length;
+
+export const getAllCategories = (): string[] => {
+  const categories = new Set<string>();
+  for (const zekr of athkarData as Zekr[]) categories.add(zekr.category);
+  return Array.from(categories);
+};
 
 export const getFavoriteAthkar = (
   favorites: string[],
   dailyProgress: Record<string, number>,
-  customStore: Pick<CustomZekrState, 'customAthkar' | 'editedAthkar' | 'deletedAthkar'>
+  customStore: Customizations,
 ): ZekrWithProgress[] => {
   if (favorites.length === 0) return [];
-
-  // Group favorites by category to optimize lookups
-  // The ID format is json-{category}-{index} or a custom UUID for custom athkar.
-  // Wait, if it's a custom UUID we can't easily extract category.
-  // The safest way is to just generate ALL merged athkar and filter, or collect them efficiently.
-  
-  // Since the total number of athkar isn't huge, we can just get all unique categories
-  // from athkarData and customAthkar, build merged list for each, and filter.
-  
-  const allCategories = new Set<string>();
-  (athkarData as Zekr[]).forEach(z => allCategories.add(z.category));
-  Object.values(customStore.customAthkar).forEach(z => allCategories.add(z.category));
-
-  let allMerged: ZekrWithProgress[] = [];
-  allCategories.forEach(category => {
-    allMerged = [...allMerged, ...getMergedAthkar(category, dailyProgress, customStore)];
-  });
-
-  return allMerged.filter(z => favorites.includes(z.id));
+  const allCategories = new Set<string>(getAllCategories());
+  Object.values(customStore.customAthkar).forEach((zekr) => allCategories.add(zekr.category));
+  return Array.from(allCategories)
+    .flatMap((category) => getMergedAthkar(category, dailyProgress, customStore))
+    .filter((zekr) => favorites.includes(zekr.id));
 };
-

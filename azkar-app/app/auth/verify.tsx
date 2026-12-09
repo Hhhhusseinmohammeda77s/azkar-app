@@ -122,12 +122,12 @@ const VerifyScreen = () => {
 
           <Pressable
             style={({ pressed }) => [
-              styles.btnSubmit,
+              styles.btnBack,
               pressed && { opacity: 0.9 },
             ]}
             onPress={() => router.replace('/auth/login')}
           >
-            <Text style={styles.btnSubmitText}>العودة لتسجيل الدخول</Text>
+            <Text style={[styles.btnSubmitText, styles.btnBackText]}>العودة لتسجيل الدخول</Text>
           </Pressable>
         </View>
       </Animated.View>
@@ -208,7 +208,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     color: colors.dangerText,
   },
   btnResend: {
-    backgroundColor: colors.secondary,
+    backgroundColor: colors.primary,
     height: 48,
     width: '100%',
     borderRadius: radius.md,
@@ -219,8 +219,10 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   disabledButton: {
     opacity: 0.6,
   },
-  btnSubmit: {
-    backgroundColor: colors.primary,
+  btnBack: {
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
     height: 48,
     width: '100%',
     borderRadius: radius.md,
@@ -231,5 +233,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
     color: colors.background,
+  },
+  btnBackText: {
+    color: colors.textSecondary,
   },
 });

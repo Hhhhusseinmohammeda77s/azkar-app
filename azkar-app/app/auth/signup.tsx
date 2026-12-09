@@ -16,6 +16,7 @@ import Animated, { FadeInDown } from 'react-native-reanimated';
 import { spacing, radius, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useAuthStore } from '@/store/useAuthStore';
+import { arabicAuthErrorMessage } from '@/utils/authCallback';
 
 const SignupScreen = () => {
   const { colors, glassStyles, createStyles } = useAppTheme();
@@ -36,8 +37,8 @@ const SignupScreen = () => {
       return;
     }
 
-    if (username.length < 3) {
-      setErrorMsg('اسم المستخدم يجب أن يكون 3 حروف على الأكثر');
+    if (username.trim().length < 3) {
+      setErrorMsg('اسم المستخدم يجب أن يكون 3 أحرف على الأقل');
       return;
     }
 
@@ -49,7 +50,7 @@ const SignupScreen = () => {
     setErrorMsg(null);
     const { error } = await signUp(email.trim(), password, username.trim());
     if (error) {
-      setErrorMsg(error.message);
+      setErrorMsg(arabicAuthErrorMessage(error));
     } else {
       // توجيه المستخدم لصفحة تأكيد البريد بعد التسجيل الناجح، مع تمرير
       // البريد حتى تعمل إعادة إرسال رابط التأكيد من تلك الشاشة.

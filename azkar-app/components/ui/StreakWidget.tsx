@@ -1,108 +1,94 @@
 // components/ui/StreakWidget.tsx
-// ويدجت السلسلة — تعرض عدد أيام الالتزام المتتالية
+// ملخص هادئ للسلسلة والاستمرار ويوم السماح.
 
-import React, { useEffect, useMemo } from 'react';
-import { View, Text, StyleSheet } from 'react-native';
-import Animated, {
-  useSharedValue,
-  useAnimatedStyle,
-  withSpring,
-  withSequence,
-  withRepeat,
-  withTiming,
-  Easing,
-} from 'react-native-reanimated';
+import React, { useMemo } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { spacing, radius, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useStreakStore } from '@/store/useStreakStore';
+import { pluralize } from '@/utils/pluralize';
 
-const StreakWidget = React.memo(() => {
-  const { glassStyles, createStyles } = useAppTheme();
+const DAY_ABBREVIATIONS: Record<string, string> = {
+  'الأحد': 'ح',
+  'الإثنين': 'ن',
+  'الثلاثاء': 'ث',
+  'الأربعاء': 'ر',
+  'الخميس': 'خ',
+  'الجمعة': 'ج',
+  'السبت': 'س',
+};
+
+const dayForms = { one: 'يوم', two: 'يومان', few: 'أيام', many: 'يومًا' };
+
+export const StreakWidget = React.memo(() => {
+  const { colors, glassStyles, createStyles } = useAppTheme();
   const styles = createStyles(createScreenStyles);
-  const currentStreak = useStreakStore((s) => s.currentStreak);
-  const longestStreak = useStreakStore((s) => s.longestStreak);
-  const completionHistory = useStreakStore((s) => s.completionHistory);
-  const getWeeklyData = useStreakStore((s) => s.getWeeklyData);
+  const currentStreak = useStreakStore((state) => state.currentStreak);
+  const longestStreak = useStreakStore((state) => state.longestStreak);
+  const completionHistory = useStreakStore((state) => state.completionHistory);
+  const graceUsedDates = useStreakStore((state) => state.graceUsedDates);
+  const getWeeklyData = useStreakStore((state) => state.getWeeklyData);
+  const getStreakStrength = useStreakStore((state) => state.getStreakStrength);
+  const getGraceStatus = useStreakStore((state) => state.getGraceStatus);
   const weeklyData = useMemo(() => getWeeklyData(), [completionHistory, getWeeklyData]);
-
-  // أنيميشن النجمة النارية عند سلسلة > 3
-  const fireScale = useSharedValue(1);
-  const cardScale = useSharedValue(1);
-
-  useEffect(() => {
-    if (currentStreak > 3) {
-      fireScale.value = withRepeat(
-        withSequence(
-          withTiming(1.15, { duration: 800, easing: Easing.inOut(Easing.ease) }),
-          withTiming(1.0, { duration: 800, easing: Easing.inOut(Easing.ease) })
-        ),
-        -1,
-        true
-      );
-    } else {
-      fireScale.value = withTiming(1);
-    }
-  }, [currentStreak, fireScale]);
-
-  // أنيميشن الاحتفال عند تغير السلسلة
-  useEffect(() => {
-    if (currentStreak > 0) {
-      cardScale.value = withSequence(
-        withSpring(1.03, { damping: 8 }),
-        withSpring(1.0, { damping: 12 })
-      );
-    }
-  }, [currentStreak, cardScale]);
-
-  const fireAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: fireScale.value }],
-  }));
-
-  const cardAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: cardScale.value }],
-  }));
+  const strength = useMemo(
+    () => getStreakStrength(),
+    [completionHistory, getStreakStrength],
+  );
+  const grace = useMemo(() => getGraceStatus(), [graceUsedDates, getGraceStatus]);
 
   return (
-    <Animated.View style={[styles.container, glassStyles.glassPanelLg, cardAnimStyle]}>
-      {/* الصف العلوي: النار + النص + العدد */}
+    <View style={[styles.container, glassStyles.glassPanelLg]}>
       <View style={styles.topRow}>
-        <View style={styles.streakInfo}>
-          <Text style={styles.streakNumber}>{currentStreak}</Text>
-          <Text style={styles.streakUnit}>يوم</Text>
-        </View>
-
         <View style={styles.titleContainer}>
           <View style={styles.titleRow}>
+            <Ionicons name="flame-outline" size={24} color={colors.secondary} />
             <Text style={styles.title}>سلسلتك</Text>
-            <Animated.Text style={[styles.fireEmoji, fireAnimStyle]}>🔥</Animated.Text>
           </View>
-          <Text style={styles.longestText}>أطول سلسلة: {longestStreak} يوم</Text>
+          <Text style={styles.longestText}>
+            أطول سلسلة: {pluralize(longestStreak, dayForms)}
+          </Text>
         </View>
+        <Text style={styles.streakNumber}>{pluralize(currentStreak, dayForms)}</Text>
       </View>
+      <Text style={styles.definition}>اليوم المكتمل = ورد الصباح + ورد المساء.</Text>
 
-      {/* النقاط الأسبوعية */}
+      <View style={styles.detailsRow}>
+        <Text style={styles.detailText}>مؤشر الاستمرار: {strength}%</Text>
+        <Text style={styles.detailText}>
+          {grace.available ? 'يوم السماح متاح هذا الشهر' : 'استُخدم يوم السماح هذا الشهر'}
+        </Text>
+      </View>
+      <Text style={styles.definition}>{grace.explanation}</Text>
+      <Text style={styles.definition}>
+        يقيس المؤشر انتظام آخر 28 يومًا؛ اليوم الفائت يخفضه ولا يصفّره.
+      </Text>
+
       <View style={styles.dotsRow}>
         {weeklyData.map((day) => (
           <View key={day.date} style={styles.dotColumn}>
             <View
               style={[
                 styles.dot,
-                day.completed ? styles.dotFilled : styles.dotEmpty,
+                day.status === 'complete' && styles.dotFilled,
+                day.status === 'partial' && styles.dotPartial,
               ]}
-            />
-            <Text style={styles.dotLabel}>
-              {day.dayLabel.charAt(0)}
+            >
+              {day.status === 'partial' && <View style={styles.partialCover} />}
+            </View>
+            <Text style={styles.dotLabel}>{DAY_ABBREVIATIONS[day.dayLabel]}</Text>
+            <Text style={styles.dayState}>
+              {day.status === 'complete' ? 'مكتمل' : day.status === 'partial' ? 'جزئي' : '—'}
             </Text>
           </View>
         ))}
       </View>
-    </Animated.View>
+    </View>
   );
 });
 
 StreakWidget.displayName = 'StreakWidget';
-
-export { StreakWidget };
 
 const createScreenStyles = (colors: Colors) => StyleSheet.create({
   container: {
@@ -115,54 +101,62 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: spacing.md,
+    gap: spacing.sm,
+    marginBottom: spacing.xs,
   },
   titleContainer: {
     flex: 1,
     alignItems: 'flex-end',
   },
   titleRow: {
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     alignItems: 'center',
     gap: spacing.xs,
   },
   title: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.lg,
-    lineHeight: typography.sizes.lg * typography.lineHeights.ui,
     color: colors.textPrimary,
-  },
-  fireEmoji: {
-    fontSize: 22,
   },
   longestText: {
     fontFamily: typography.fonts.ui,
-    fontSize: typography.sizes.xs,
-    lineHeight: typography.sizes.xs * typography.lineHeights.ui,
+    fontSize: 13,
     color: colors.textSecondary,
     marginTop: spacing.xs,
-  },
-  streakInfo: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: spacing.xs,
+    textAlign: 'auto',
   },
   streakNumber: {
     fontFamily: typography.fonts.uiBold,
-    fontSize: 36,
-    lineHeight: 42,
+    fontSize: typography.sizes.lg,
     color: colors.secondary,
+    textAlign: 'left',
   },
-  streakUnit: {
+  definition: {
     fontFamily: typography.fonts.ui,
-    fontSize: typography.sizes.sm,
-    lineHeight: typography.sizes.sm * typography.lineHeights.ui,
+    fontSize: 13,
+    lineHeight: 20,
     color: colors.textSecondary,
+    textAlign: 'auto',
+  },
+  detailsRow: {
+    flexDirection: 'row-reverse',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    marginTop: spacing.md,
+    marginBottom: spacing.xs,
+  },
+  detailText: {
+    fontFamily: typography.fonts.uiBold,
+    fontSize: 13,
+    color: colors.primary,
+    textAlign: 'auto',
   },
   dotsRow: {
     flexDirection: 'row',
     justifyContent: 'space-around',
     alignItems: 'center',
+    marginTop: spacing.md,
     paddingTop: spacing.sm,
     borderTopWidth: 1,
     borderTopColor: colors.surfaceBorder,
@@ -172,19 +166,31 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     gap: spacing.xs,
   },
   dot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: colors.surfaceHighlight,
+    overflow: 'hidden',
   },
   dotFilled: {
     backgroundColor: colors.primary,
   },
-  dotEmpty: {
+  dotPartial: {
+    backgroundColor: colors.primary,
+  },
+  partialCover: {
+    width: '50%',
+    height: '100%',
     backgroundColor: colors.surfaceHighlight,
   },
   dotLabel: {
+    fontFamily: typography.fonts.uiBold,
+    fontSize: 13,
+    color: colors.textSecondary,
+  },
+  dayState: {
     fontFamily: typography.fonts.ui,
-    fontSize: 10,
+    fontSize: 13,
     color: colors.textSecondary,
   },
 });

@@ -157,6 +157,189 @@ export const lightColors: Colors = {
 export const getColors = (mode: ThemeMode): Colors =>
   mode === 'light' ? lightColors : darkColors
 
+// Four moment palettes. Dark/light remains the base mode; a moment changes only
+// temperature and surface tokens, retaining every shared component color key.
+export type MomentPaletteName = 'morning' | 'day' | 'evening' | 'night'
+
+type MomentTone = Pick<
+  Colors,
+  | 'background'
+  | 'surface'
+  | 'surfaceHighlight'
+  | 'surfaceBorder'
+  | 'primary'
+  | 'secondary'
+  | 'glowPrimary'
+  | 'glowSecondary'
+  | 'textPrimary'
+  | 'textSecondary'
+  | 'textAthkar'
+  | 'textHighlight'
+>
+
+const momentTones: Record<MomentPaletteName, { dark: MomentTone; light: MomentTone }> = {
+  morning: {
+    dark: {
+      background: '#07121F',
+      surface: 'rgba(148, 190, 226, 0.10)',
+      surfaceHighlight: 'rgba(148, 190, 226, 0.17)',
+      surfaceBorder: 'rgba(170, 205, 235, 0.24)',
+      primary: '#75D8C3',
+      secondary: '#D7C58F',
+      glowPrimary: '#75D8C3',
+      glowSecondary: '#D7C58F',
+      textPrimary: '#F2F7FC',
+      textSecondary: '#A8BACD',
+      textAthkar: '#E1EBF5',
+      textHighlight: '#E3D3A7',
+    },
+    light: {
+      background: '#EFF5FA',
+      surface: '#FFFFFF',
+      surfaceHighlight: '#DDEAF3',
+      surfaceBorder: '#C4D5E2',
+      primary: '#176F68',
+      secondary: '#77602A',
+      glowPrimary: '#176F68',
+      glowSecondary: '#77602A',
+      textPrimary: '#172B3B',
+      textSecondary: '#4A6072',
+      textAthkar: '#20394C',
+      textHighlight: '#66501D',
+    },
+  },
+  day: {
+    dark: {
+      background: '#04080F',
+      surface: 'rgba(255, 255, 255, 0.06)',
+      surfaceHighlight: 'rgba(255, 255, 255, 0.12)',
+      surfaceBorder: 'rgba(255, 255, 255, 0.12)',
+      primary: '#10D9A0',
+      secondary: '#F4B942',
+      glowPrimary: '#10D9A0',
+      glowSecondary: '#F4B942',
+      textPrimary: '#F8FAFC',
+      textSecondary: '#94A3B8',
+      textAthkar: '#E2E8F0',
+      textHighlight: '#F4B942',
+    },
+    light: {
+      background: '#F4F7F6',
+      surface: '#FFFFFF',
+      surfaceHighlight: '#E4EBE8',
+      surfaceBorder: '#D5E0DC',
+      primary: '#087D63',
+      secondary: '#916100',
+      glowPrimary: '#087D63',
+      glowSecondary: '#916100',
+      textPrimary: '#172A25',
+      textSecondary: '#4B6059',
+      textAthkar: '#203B33',
+      textHighlight: '#795000',
+    },
+  },
+  evening: {
+    dark: {
+      background: '#140D0A',
+      surface: 'rgba(244, 185, 130, 0.09)',
+      surfaceHighlight: 'rgba(244, 185, 130, 0.15)',
+      surfaceBorder: 'rgba(244, 185, 130, 0.22)',
+      primary: '#70D2B2',
+      secondary: '#E7AF68',
+      glowPrimary: '#70D2B2',
+      glowSecondary: '#E7AF68',
+      textPrimary: '#FCF5EC',
+      textSecondary: '#C2AC99',
+      textAthkar: '#F0E1D0',
+      textHighlight: '#EEC48D',
+    },
+    light: {
+      background: '#FAF3EC',
+      surface: '#FFFFFF',
+      surfaceHighlight: '#F0E1D3',
+      surfaceBorder: '#DEC8B4',
+      primary: '#176D58',
+      secondary: '#87520D',
+      glowPrimary: '#176D58',
+      glowSecondary: '#87520D',
+      textPrimary: '#34251B',
+      textSecondary: '#665345',
+      textAthkar: '#453023',
+      textHighlight: '#71420B',
+    },
+  },
+  night: {
+    dark: {
+      background: '#010204',
+      surface: '#080B11',
+      surfaceHighlight: '#111720',
+      surfaceBorder: '#202835',
+      primary: '#79AF9D',
+      secondary: '#B5A075',
+      glowPrimary: '#79AF9D',
+      glowSecondary: '#B5A075',
+      textPrimary: '#DCE2E9',
+      textSecondary: '#98A3B2',
+      textAthkar: '#D2D9E1',
+      textHighlight: '#C4B18A',
+    },
+    light: {
+      background: '#070A0F',
+      surface: '#0E131B',
+      surfaceHighlight: '#171E29',
+      surfaceBorder: '#283240',
+      primary: '#79AF9D',
+      secondary: '#B5A075',
+      glowPrimary: '#79AF9D',
+      glowSecondary: '#B5A075',
+      textPrimary: '#DCE2E9',
+      textSecondary: '#98A3B2',
+      textAthkar: '#D2D9E1',
+      textHighlight: '#C4B18A',
+    },
+  },
+}
+
+const quietNightTone: MomentTone = {
+  ...momentTones.night.dark,
+  background: '#000000',
+  surface: '#050608',
+  surfaceHighlight: '#0B0E12',
+  surfaceBorder: '#181D25',
+  primary: '#6D9B8C',
+  secondary: '#A59678',
+  glowPrimary: '#6D9B8C',
+  glowSecondary: '#A59678',
+}
+
+export const momentPalettes = Object.fromEntries(
+  (Object.keys(momentTones) as MomentPaletteName[]).flatMap((moment) => [
+    [`${moment}Dark`, { ...darkColors, ...momentTones[moment].dark }],
+    [`${moment}Light`, { ...lightColors, ...momentTones[moment].light }],
+  ]),
+) as Record<`${MomentPaletteName}Dark` | `${MomentPaletteName}Light`, Colors>
+
+export const quietNightPalette: Colors = { ...darkColors, ...quietNightTone }
+
+export const getMomentColors = (
+  moment: MomentPaletteName,
+  mode: ThemeMode,
+  quietNight = false,
+): Colors => {
+  if (moment === 'night' && quietNight) return quietNightPalette
+  return { ...getColors(mode), ...momentTones[moment][mode] }
+}
+
+export const getMomentGlows = (
+  moment: MomentPaletteName,
+  mode: ThemeMode,
+): Glows => moment === 'night'
+  ? {
+      primary: { boxShadow: 'none', elevation: 0 },
+      secondary: { boxShadow: 'none', elevation: 0 },
+    }
+  : getGlows(mode)
+
 // Backwards-compatible default: existing dark tokens and names remain intact.
 export const colors: Colors = darkColors
 
@@ -207,7 +390,7 @@ export const spacing = {
 export const radius = {
   sm:   8,   // عناصر صغيرة
   md:   12,  // بطاقة الذكر الواحد
-  lg:   24,  // البطاقات الست الرئيسية (Widget-style)
+  lg:   24,  // بطاقات المجموعات الرئيسية التسع (Widget-style)
   xl:   32,  // Bottom Sheet, Modals
   full: 999, // Pills كاملة
 } as const
@@ -227,7 +410,7 @@ export const typography = {
     base:   16,  // أسماء الفئات في القوائم
     lg:     20,  // عناوين البطاقات الرئيسية
     xl:     24,  // عناوين الشاشات العلوية
-    athkar: 24,  // نص الذكر — يُقرأ من UserPreferences (24|28|32|36)
+    athkar: 24,  // الحجم الافتراضي؛ الإعداد الفعلي يقبل نطاق 16–60px
   },
   lineHeights: {
     // ⚠️ CRITICAL: lineHeight لـ Amiri = fontSize * 1.8 دائماً

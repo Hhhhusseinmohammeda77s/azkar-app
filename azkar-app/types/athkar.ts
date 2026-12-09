@@ -4,22 +4,23 @@
 // ─── البيانات الخام من azkar_obj.json ───────────────────────
 
 export interface Zekr {
-  category:    string  // اسم الفئة
-  zekr:        string  // نص الذكر (بالتشكيل)
-  description: string  // فضل الذكر وشرحه
-  count:       number  // عدد التكرارات المطلوبة
-  reference:   string  // المصدر (الآية أو الحديث)
-  search:      string  // كلمات البحث (= category في معظم الحالات — تجاهله في الـ UI)
+  category:    string       // اسم الفئة
+  zekr:        string       // نص الذكر كما في المصدر
+  description: string       // فضل الذكر وشرحه
+  count:       number | ''  // العدد معروف رقمًا، أو فارغ في البيانات الحالية
+  reference:   string       // المصدر (الآية أو الحديث)
+  search:      string       // كلمات البحث (= category في معظم الحالات — تجاهله في الـ UI)
 }
 
 export type AthkarData = Zekr[]
 
 // ─── بيانات الذكر + تقدم المستخدم ───────────────────────────
 
-export interface ZekrWithProgress extends Zekr {
-  id:           string   // `${category}-${index}`
-  currentCount: number   // كم مرة قيل حتى الآن
-  isCompleted:  boolean  // هل اكتمل العدد المطلوب؟
+export interface ZekrWithProgress extends Omit<Zekr, 'count'> {
+  id:           string           // `json-${category}-${globalIndex}` أو معرّف مخصص
+  count:        number | undefined  // undefined = لا عدد معروف؛ الواجهة تعرض «—»
+  currentCount: number           // كم مرة قيل حتى الآن
+  isCompleted:  boolean          // هل اكتمل العدد المطلوب؟
 }
 
 // ─── حالة التقدم اليومي (Zustand + MMKV) ────────────────────
@@ -59,22 +60,4 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   eveningEnabled: true,  eveningHour: 17, eveningMinute: 0,
   sleepEnabled:   true,  sleepHour:   22, sleepMinute:   0,
   fridayEnabled:  true,  fridayHour:  9,  fridayMinute:  0,
-}
-
-// ─── تفضيلات المستخدم ────────────────────────────────────────
-
-export interface UserPreferences {
-  athkarFontSize:           24 | 28 | 32 | 36  // افتراضي: 24
-  notificationMorningTime:  string              // "07:00"
-  notificationEveningTime:  string              // "17:00"
-  notificationSleepTime:    string              // "22:00"
-  notificationFridayTime:   string              // "09:00"
-}
-
-export const DEFAULT_USER_PREFERENCES: UserPreferences = {
-  athkarFontSize:          24,
-  notificationMorningTime: '07:00',
-  notificationEveningTime: '17:00',
-  notificationSleepTime:   '22:00',
-  notificationFridayTime:  '09:00',
 }

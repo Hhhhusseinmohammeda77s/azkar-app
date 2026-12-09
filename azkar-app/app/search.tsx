@@ -1,7 +1,11 @@
 // app/search.tsx
 // شاشة البحث — فئات (135) + نصوص الأذكار (345)، بدون تشكيل
+// نتائج مرتبة حسب اللحظة (الورد المستحق أولًا)
+// النقر على نتيجة يفتح الفئة عند الذكر نفسه عبر highlight param
+// سجل محلي اختياري لآخر 5 عمليات بحث (على الجهاز فقط، بمسح بنقرة)
+// حالة لا-نتائج مفيدة مع اقتراحات ورابط فئة
 
-import React, { useMemo, useState, useCallback } from 'react';
+import React, { useMemo, useState, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
@@ -9,9 +13,11 @@ import {
   StyleSheet,
   Pressable,
 } from 'react-native';
+import { createMMKV } from 'react-native-mmkv';
 import { Ionicons } from '@expo/vector-icons';
 import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import { spacing, typography, radius, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { getGroupByCategory } from '@/constants/groups';
@@ -21,9 +27,36 @@ import {
   searchCategories,
   searchZekrText,
   type ZekrSearchResult,
+  getSearchMoment,
+  getDueCategory,
+  sortByMoment,
+  normalizeArabic,
 } from '@/utils/searchHelpers';
 import { CategoryCard } from '@/components/ui/CategoryCard';
 import { SearchZekrCard } from '@/components/ui/SearchZekrCard';
+import { pluralize } from '@/utils/pluralize';
+
+// ─── MMKV Storage for search history ─────────────────────────────
+const searchHistoryStorage = createMMKV({ id: 'search-history-storage' });
+const SEARCH_HISTORY_KEY = 'searchHistory';
+const MAX_HISTORY = 5;
+
+const loadSearchHistory = (): string[] => {
+  try {
+    const stored = searchHistoryStorage.getString(SEARCH_HISTORY_KEY);
+    return stored ? JSON.parse(stored) : [];
+  } catch {
+    return [];
+  }
+};
+
+const saveSearchHistory = (history: string[]) => {
+  try {
+    searchHistoryStorage.set(SEARCH_HISTORY_KEY, JSON.stringify(history));
+  } catch {
+    // Ignore errors
+  }
+};
 
 // ─── عناصر القائمة الموحدة ─────────────────────────────────────
 
@@ -37,13 +70,21 @@ const ZEKR_RESULT_LIMIT = 50;
 const SearchScreen = () => {
   const { colors, glassStyles, createStyles } = useAppTheme();
   const styles = createStyles(createScreenStyles);
+  const router = useRouter();
   const customAthkar = useCustomZekrStore((s) => s.customAthkar);
   const editedAthkar = useCustomZekrStore((s) => s.editedAthkar);
   const deletedAthkar = useCustomZekrStore((s) => s.deletedAthkar);
 
   const [query, setQuery] = useState('');
+  const [searchHistory, setSearchHistory] = useState<string[]>([]);
+
+  // Load search history on mount
+  useEffect(() => {
+    setSearchHistory(loadSearchHistory());
+  }, []);
 
   const trimmedQuery = query.trim();
+  const currentMoment = getSearchMoment();
 
   // ─── النتائج — تُحسب فقط عند تغير الاستعلام ────────────────
   const { categoryResults, zekrResults, allCategories } = useMemo(() => {
@@ -54,16 +95,19 @@ const SearchScreen = () => {
         allCategories: getAllCategories(),
       };
     }
+    const rawZekrResults = searchZekrText(trimmedQuery, ZEKR_RESULT_LIMIT, {
+      customAthkar,
+      editedAthkar,
+      deletedAthkar,
+    });
+    // Sort zekr results by moment (current ward first)
+    const sortedZekrResults = sortByMoment(rawZekrResults, currentMoment);
     return {
       categoryResults: searchCategories(trimmedQuery),
-      zekrResults: searchZekrText(trimmedQuery, ZEKR_RESULT_LIMIT, {
-        customAthkar,
-        editedAthkar,
-        deletedAthkar,
-      }),
+      zekrResults: sortedZekrResults,
       allCategories: [] as string[],
     };
-  }, [trimmedQuery, customAthkar, editedAthkar, deletedAthkar]);
+  }, [trimmedQuery, customAthkar, editedAthkar, deletedAthkar, currentMoment]);
 
   // ─── بناء عناصر القائمة: عناوين أقسام + نتائج ──────────────
   const listItems = useMemo<SearchListItem[]>(() => {
@@ -71,9 +115,14 @@ const SearchScreen = () => {
       return [
         {
           type: 'header',
-          key: 'header-all',
-          title: 'كل الفئات — اكتب كلمة للبحث في نصوص الأذكار',
+          key: 'header-history',
+          title: searchHistory.length > 0 ? 'سجل البحث' : 'كل الفئات — اكتب كلمة للبحث في نصوص الأذكار',
         },
+        ...searchHistory.slice(0, MAX_HISTORY).map((term, index) => ({
+          type: 'header' as const,
+          key: `history-${index}`,
+          title: term,
+        })),
         ...allCategories.map((category) => ({
           type: 'category' as const,
           key: `cat-${category}`,
@@ -108,16 +157,75 @@ const SearchScreen = () => {
       }
     }
     return items;
-  }, [trimmedQuery, categoryResults, zekrResults, allCategories]);
+  }, [trimmedQuery, categoryResults, zekrResults, allCategories, searchHistory]);
 
   const hasResults = categoryResults.length > 0 || zekrResults.length > 0;
+  const dueCategory = getDueCategory(currentMoment);
 
   const handleClearQuery = useCallback(() => {
     setQuery('');
   }, []);
 
+  const saveToHistory = useCallback((term: string) => {
+    const normalized = term.trim();
+    if (!normalized) return;
+    const newHistory = [
+      normalized,
+      ...searchHistory.filter((t) => t !== normalized),
+    ].slice(0, MAX_HISTORY);
+    setSearchHistory(newHistory);
+    saveSearchHistory(newHistory);
+  }, [searchHistory]);
+
+  const clearHistory = useCallback(() => {
+    setSearchHistory([]);
+    saveSearchHistory([]);
+  }, []);
+
+  const handleHistoryPress = useCallback((term: string) => {
+    setQuery(term);
+    saveToHistory(term);
+  }, [saveToHistory]);
+
+  const handleZekrPress = useCallback((result: ZekrSearchResult) => {
+    saveToHistory(trimmedQuery);
+    // Navigate with highlight param (Stream C contract)
+    router.push({
+      pathname: `/athkar/${encodeURIComponent(result.category)}`,
+      params: { highlight: result.id },
+    });
+  }, [router, trimmedQuery, saveToHistory]);
+
+  const handleCategoryPress = useCallback((category: string) => {
+    saveToHistory(trimmedQuery);
+    router.push(`/athkar/${encodeURIComponent(category)}`);
+  }, [router, trimmedQuery, saveToHistory]);
+
   const renderItem = useCallback(({ item }: { item: SearchListItem }) => {
     if (item.type === 'header') {
+      if (item.key.startsWith('history-') && trimmedQuery.length === 0) {
+        return (
+          <Pressable
+            onPress={() => handleHistoryPress(item.title)}
+            style={({ pressed }) => [
+              styles.historyItem,
+              pressed && { opacity: 0.7 },
+            ]}
+            accessibilityLabel={`ابحث عن: ${item.title}`}
+            accessibilityRole="button"
+          >
+            <View style={styles.historyRow}>
+              <Ionicons name="time-outline" size={20} color={colors.textSecondary} />
+              <Text style={styles.historyText}>{item.title}</Text>
+              <Ionicons
+                name="chevron-back-outline"
+                size={20}
+                color={colors.textSecondary}
+              />
+            </View>
+          </Pressable>
+        );
+      }
       return <Text style={styles.sectionTitle}>{item.title}</Text>;
     }
     if (item.type === 'category') {
@@ -130,10 +238,37 @@ const SearchScreen = () => {
         />
       );
     }
-    return <SearchZekrCard result={item.result} />;
-  }, [colors.primary]);
+    return (
+      <SearchZekrCard
+        result={item.result}
+        onPress={() => handleZekrPress(item.result)}
+        dueCategory={dueCategory ?? undefined}
+      />
+    );
+  }, [
+    colors.primary,
+    trimmedQuery,
+    handleHistoryPress,
+    handleZekrPress,
+    handleCategoryPress,
+    dueCategory,
+  ]);
 
   const keyExtractor = useCallback((item: SearchListItem) => item.key, []);
+
+  // No-results state with suggestions
+  const noResultsSuggestions = useMemo(() => {
+    if (!trimmedQuery || hasResults) return [];
+    const suggestions: string[] = [];
+    // Add category suggestions based on partial matches
+    const allCats = getAllCategories();
+    for (const cat of allCats) {
+      if (normalizeArabic(cat).includes(normalizeArabic(trimmedQuery))) {
+        suggestions.push(cat);
+      }
+    }
+    return suggestions.slice(0, 3);
+  }, [trimmedQuery, hasResults]);
 
   return (
     <SafeAreaView style={styles.container} edges={['bottom']}>
@@ -150,7 +285,7 @@ const SearchScreen = () => {
           onChangeText={setQuery}
           placeholder="ابحث عن ذكر أو فئة…"
           placeholderTextColor={colors.textSecondary}
-          autoFocus={true}
+          autoFocus={false}
           returnKeyType="search"
           clearButtonMode="never"
           accessible={true}
@@ -181,11 +316,31 @@ const SearchScreen = () => {
             size={64}
             color={colors.textSecondary}
           />
-          <Text style={styles.emptyTitle}>لا توجد نتائج مطابقة</Text>
+          <Text style={styles.emptyTitle}>لا توجد نتائج لـ «{trimmedQuery}»</Text>
           <Text style={styles.emptySubtitle}>
-            جرّب كلمة أخرى، أو ابحث بدون تشكيل — مثلاً: الصباح، النوم،
-            الاستغفار
+            جرّب كلمة أقصر، أو ابحث بدون تشكيل
           </Text>
+          {noResultsSuggestions.length > 0 && (
+            <View style={styles.suggestionsContainer}>
+              <Text style={styles.suggestionsTitle}>فئات مقترحة:</Text>
+              {noResultsSuggestions.map((cat) => (
+                <Pressable
+                  key={cat}
+                  onPress={() => handleCategoryPress(cat)}
+                  style={styles.suggestionButton}
+                  accessibilityLabel={`ابحث في فئة: ${cat}`}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.suggestionText}>{cat}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+          {noResultsSuggestions.length === 0 && (
+            <Text style={styles.emptySubtitle}>
+              أو تصفح فئة <Text style={{ color: colors.primary }}>أذكار الصباح</Text>
+            </Text>
+          )}
         </View>
       ) : (
         <FlashList
@@ -195,6 +350,18 @@ const SearchScreen = () => {
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          ListHeaderComponent={
+            searchHistory.length > 0 && trimmedQuery.length === 0 ? (
+              <Pressable
+                onPress={clearHistory}
+                style={styles.clearHistoryButton}
+                accessibilityLabel="مسح سجل البحث"
+                accessibilityRole="button"
+              >
+                <Text style={styles.clearHistoryText}>مسح السجل</Text>
+              </Pressable>
+            ) : null
+          }
         />
       )}
     </SafeAreaView>
@@ -262,5 +429,60 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     lineHeight: typography.sizes.base * typography.lineHeights.ui,
     color: colors.textSecondary,
     textAlign: 'center',
+  },
+  historyItem: {
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceHighlight,
+    marginBottom: spacing.xs,
+    marginHorizontal: spacing.lg,
+  },
+  historyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  historyText: {
+    flex: 1,
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.base,
+    color: colors.textPrimary,
+    textAlign: 'auto',
+  },
+  suggestionsContainer: {
+    marginTop: spacing.lg,
+    width: '100%',
+    paddingHorizontal: spacing.lg,
+  },
+  suggestionsTitle: {
+    fontFamily: typography.fonts.uiBold,
+    fontSize: typography.sizes.sm,
+    color: colors.textSecondary,
+    textAlign: 'auto',
+    marginBottom: spacing.sm,
+  },
+  suggestionButton: {
+    padding: spacing.md,
+    marginBottom: spacing.xs,
+    backgroundColor: colors.surfaceHighlight,
+    borderRadius: radius.md,
+  },
+  suggestionText: {
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.base,
+    color: colors.textPrimary,
+    textAlign: 'auto',
+  },
+  clearHistoryButton: {
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    alignSelf: 'center',
+  },
+  clearHistoryText: {
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.sm,
+    color: colors.textSecondary,
+    textAlign: 'auto',
   },
 });

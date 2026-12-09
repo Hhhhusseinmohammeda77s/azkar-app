@@ -7,7 +7,43 @@ export type AuthRedirectResult = 'signedIn' | 'recovery' | 'ignored';
 const inFlight = new Map<string, Promise<AuthRedirectResult>>();
 const completed = new Map<string, AuthRedirectResult>();
 
-const authError = (message: string) => new Error(message);
+const authError = (message: string) => Object.assign(new Error(message), { status: 400 });
+
+const getErrorMessage = (error: unknown): string => {
+  if (typeof error === 'string') return error;
+  if (typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string') {
+    return error.message;
+  }
+  return '';
+};
+
+export const isUnconfirmedEmailError = (error: unknown): boolean =>
+  /not confirmed/i.test(getErrorMessage(error));
+
+export const arabicAuthErrorMessage = (error: unknown): string => {
+  const message = getErrorMessage(error);
+  if (/\p{Script=Arabic}/u.test(message)) return message;
+  if (/invalid login credentials/i.test(message)) {
+    return 'بيانات الدخول غير صحيحة، يرجى التحقق من البريد وكلمة المرور';
+  }
+  if (isUnconfirmedEmailError(message)) {
+    return 'البريد غير مؤكد — تحقق من بريدك أو أعد إرسال رسالة التأكيد';
+  }
+  if (/user already registered/i.test(message)) {
+    return 'هذا البريد مسجَّل بالفعل — سجّل الدخول بدلًا من إنشاء حساب';
+  }
+  if (/invalid email/i.test(message)) return 'البريد الإلكتروني غير صالح';
+  if (/at least 6 characters|password should be/i.test(message)) {
+    return 'كلمة المرور يجب أن لا تقل عن 6 أحرف';
+  }
+  if (/expired/i.test(message)) {
+    return 'انتهت صلاحية الرابط — اطلب رابطًا جديدًا وحاول مرة أخرى';
+  }
+  if (/network request failed|failed to fetch|fetch failed|networkerror when attempting to fetch/i.test(message)) {
+    return 'تعذر الاتصال بالخادم. تحقق من الإنترنت وحاول مرة أخرى.';
+  }
+  return 'تعذّر إتمام العملية. حاول مرة أخرى.';
+};
 
 const processAuthRedirect = async (url: string): Promise<AuthRedirectResult> => {
   let parsed: URL;

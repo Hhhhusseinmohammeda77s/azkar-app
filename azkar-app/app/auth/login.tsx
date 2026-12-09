@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -16,8 +16,10 @@ import Animated, { FadeInDown } from 'react-native-reanimated';
 import { spacing, radius, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useAuthStore } from '@/store/useAuthStore';
-import { AUTH_REDIRECT_URL } from '@/utils/authCallback';
+import { AUTH_REDIRECT_URL, arabicAuthErrorMessage, isUnconfirmedEmailError } from '@/utils/authCallback';
 import { supabase } from '@/utils/supabase';
+
+const RESEND_COOLDOWN_SECONDS = 60;
 
 const LoginScreen = () => {
   const { colors, glassStyles, createStyles } = useAppTheme();
@@ -30,10 +32,26 @@ const LoginScreen = () => {
 
   const [emailOrUser, setEmailOrUser] = useState('');
   const [password, setPassword] = useState('');
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMessage] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [unconfirmedEmail, setUnconfirmedEmail] = useState<string | null>(null);
+  const [resendLoading, setResendLoading] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
   const [secureText, setSecureText] = useState(true);
   const [resetLoading, setResetLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [cooldown]);
+
+  const setErrorMsg = (message: string | null, resendEmail: string | null = null) => {
+    setErrorMessage(message);
+    setSuccessMsg(null);
+    setUnconfirmedEmail(resendEmail);
+  };
 
   const handleForgotPassword = async () => {
     const email = emailOrUser.trim();
@@ -49,30 +67,56 @@ const LoginScreen = () => {
         // ومنها إلى شاشة إعادة تعيين كلمة المرور.
         redirectTo: AUTH_REDIRECT_URL,
       });
-      setErrorMsg(error
-        ? 'تعذر إرسال رابط إعادة التعيين. تحقق من الإنترنت وحاول مرة أخرى.'
-        : 'تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك الإلكتروني.');
-    } catch {
-      setErrorMsg('تعذر إرسال رابط إعادة التعيين. تحقق من الإنترنت وحاول مرة أخرى.');
+      if (error) throw error;
+      setErrorMessage(null);
+      setSuccessMsg('تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك الإلكتروني.');
+    } catch (error) {
+      setErrorMsg(arabicAuthErrorMessage(error));
     } finally {
       setResetLoading(false);
     }
   };
 
   const handleLogin = async () => {
-    if (!emailOrUser.trim() || !password.trim()) {
+    const identifier = emailOrUser.trim();
+    if (!identifier || !password.trim()) {
       setErrorMsg('يرجى ملء جميع الحقول المطلوبة');
       return;
     }
 
     setErrorMsg(null);
-    const { error } = await signIn(emailOrUser.trim(), password);
+    const { error } = await signIn(identifier, password);
     if (error) {
-      if (error.message === 'Invalid login credentials') {
-        setErrorMsg('بيانات الدخول غير صحيحة، يرجى التحقق من البريد وكلمة المرور');
-      } else {
-        setErrorMsg(error.message);
-      }
+      setErrorMsg(
+        arabicAuthErrorMessage(error),
+        identifier.includes('@') && isUnconfirmedEmailError(error) ? identifier : null,
+      );
+    }
+  };
+
+  const showResend = unconfirmedEmail !== null && unconfirmedEmail === emailOrUser.trim();
+  const canResend = showResend && !resendLoading && cooldown <= 0 && !loading && !resetLoading && !googleLoading;
+
+  const handleResend = async () => {
+    const email = emailOrUser.trim();
+    if (!canResend || !email.includes('@')) return;
+
+    setErrorMsg(null, email);
+    setResendLoading(true);
+    try {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email,
+        options: { emailRedirectTo: AUTH_REDIRECT_URL },
+      });
+      if (error) throw error;
+      setErrorMessage(null);
+      setSuccessMsg('تم إرسال رابط تأكيد جديد إلى بريدك الإلكتروني.');
+      setCooldown(RESEND_COOLDOWN_SECONDS);
+    } catch (error) {
+      setErrorMsg(arabicAuthErrorMessage(error), email);
+    } finally {
+      setResendLoading(false);
     }
   };
 
@@ -123,6 +167,30 @@ const LoginScreen = () => {
               <Text style={styles.errorText}>{errorMsg}</Text>
             </View>
           )}
+          {successMsg && (
+            <View style={[styles.errorContainer, styles.successContainer]}>
+              <Ionicons name="checkmark-circle" size={18} color={colors.primary} />
+              <Text style={[styles.errorText, styles.successText]}>{successMsg}</Text>
+            </View>
+          )}
+          {showResend && (
+            <Pressable
+              style={[styles.forgotPasswordButton, !canResend && styles.disabledButton]}
+              onPress={handleResend}
+              disabled={!canResend}
+              accessibilityRole="button"
+            >
+              {resendLoading ? (
+                <ActivityIndicator color={colors.primary} />
+              ) : (
+                <Text style={styles.forgotPasswordText}>
+                  {cooldown > 0
+                    ? `إعادة إرسال الرابط (${cooldown} ث)`
+                    : 'إعادة إرسال رابط التأكيد'}
+                </Text>
+              )}
+            </Pressable>
+          )}
 
           {/* حقل اسم المستخدم أو البريد */}
           <Text style={styles.inputLabel}>البريد الإلكتروني أو اسم المستخدم</Text>
@@ -166,7 +234,7 @@ const LoginScreen = () => {
 
           <Pressable
             onPress={handleForgotPassword}
-            disabled={resetLoading || loading}
+            disabled={resetLoading || loading || resendLoading}
             style={styles.forgotPasswordButton}
             accessibilityRole="button"
           >
@@ -183,7 +251,7 @@ const LoginScreen = () => {
               loading && { opacity: 0.7 },
             ]}
             onPress={handleLogin}
-            disabled={loading}
+            disabled={loading || resendLoading}
           >
             {loading ? (
               <ActivityIndicator color={colors.background} />
@@ -218,7 +286,7 @@ const LoginScreen = () => {
               pressed && { backgroundColor: colors.surfaceHighlight },
             ]}
             onPress={handleGoogleSignIn}
-            disabled={loading || resetLoading || googleLoading}
+            disabled={loading || resetLoading || googleLoading || resendLoading}
           >
             {googleLoading ? (
               <ActivityIndicator color={colors.secondary} />
@@ -311,6 +379,13 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     color: colors.dangerText,
     flex: 1,
     textAlign: 'auto',
+  },
+  successContainer: {
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
+  },
+  successText: {
+    color: colors.primary,
   },
   inputLabel: {
     fontFamily: typography.fonts.uiBold,

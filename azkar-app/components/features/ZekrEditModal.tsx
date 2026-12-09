@@ -35,6 +35,14 @@ interface ZekrEditModalProps {
   zekr?: { zekr?: string; description?: string; reference?: string; count?: number } | null;
 }
 
+const clampCount = (value: number): number =>
+  Number.isNaN(value) ? 1 : Math.min(1000, Math.max(1, Math.trunc(value)));
+
+const parseCount = (value: string): number | null => {
+  const trimmed = value.trim();
+  return /^[0-9]+$/.test(trimmed) ? clampCount(Number(trimmed)) : null;
+};
+
 export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
   const { colors, createStyles } = useAppTheme();
   const styles = createStyles(createScreenStyles);
@@ -49,6 +57,7 @@ export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
   const [description, setDescription] = useState('');
   const [reference, setReference]     = useState('');
   const [count, setCount]             = useState('1');
+  const [hasCountError, setHasCountError] = useState(false);
 
   // تعبئة الحقول عند فتح المودال — يعتمد على sourceData
   useEffect(() => {
@@ -56,17 +65,26 @@ export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
       setZekrText(sourceData?.zekr        ?? '');
       setDescription(sourceData?.description ?? '');
       setReference(sourceData?.reference   ?? '');
-      setCount(String(sourceData?.count    ?? 1));
+      setCount(String(clampCount(sourceData?.count ?? 1)));
+      setHasCountError(false);
     }
   }, [props.visible, sourceData]);
 
+  const handleCountChange = (value: string) => {
+    setCount(value);
+    setHasCountError(parseCount(value) === null);
+  };
+
+  const saveDisabled = !zekrText.trim() || hasCountError;
+
   const handleSave = () => {
-    if (!props.visible || !zekrText.trim()) return;
+    const validCount = parseCount(count);
+    if (!props.visible || !zekrText.trim() || validCount === null) return;
     props.onSave({
       zekr:        zekrText.trim(),
       description: description.trim(),
       reference:   reference.trim(),
-      count:       Math.max(1, parseInt(count, 10) || 1),
+      count:       validCount,
     });
     props.onClose();
   };
@@ -138,20 +156,23 @@ export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
             <TextInput
               style={[styles.input, styles.inputCount]}
               value={count}
-              onChangeText={setCount}
+              onChangeText={handleCountChange}
+              maxLength={4}
               keyboardType="number-pad"
               textAlign="center"
               placeholderTextColor={colors.textSecondary}
             />
+            {hasCountError && (
+              <Text style={styles.countError} accessibilityLiveRegion="polite">
+                أدخل رقمًا صحيحًا بين 1 و 1000
+              </Text>
+            )}
 
             {/* زر الحفظ */}
             <Pressable
               onPress={handleSave}
-              disabled={!zekrText.trim()}
-              style={({ pressed }) => [
-                styles.saveBtn,
-                !zekrText.trim() && styles.saveBtnDisabled,
-              ]}
+              disabled={saveDisabled}
+              style={[styles.saveBtn, saveDisabled && styles.saveBtnDisabled]}
             >
               <Text style={styles.saveBtnText}>
                 {isAddMode ? 'إضافة الذكر' : 'حفظ التعديلات'}
@@ -235,6 +256,13 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     textAlign: 'center',
     width: 80,
     alignSelf: 'center',
+  },
+  countError: {
+    marginTop: spacing.xs,
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.sm,
+    color: colors.danger,
+    textAlign: 'center',
   },
   saveBtn: {
     marginTop: spacing.xl,

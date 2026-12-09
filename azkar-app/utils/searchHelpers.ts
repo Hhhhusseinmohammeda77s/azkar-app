@@ -13,16 +13,19 @@ export interface ZekrSearchResult {
   id: string;       // `json-${category}-${index}` — نفس صيغة التقدم اليومي
   category: string;
   zekr: string;
-  count: number;
+  count: number | '';  // '' = لا عدد معروف في المصدر (278 من 345)
 }
 
 // ─── تطبيع النص العربي للمقارنة ────────────────────────────────
 // إزالة التشكيل والتطويل + توحيد الألف والتاء المربوطة والياء،
 // فيسمح بالبحث بدون تشكيل عن نصوص مشكّلة
+// E2 fix: أضفنا علامات قرآنية/همزة: U+0654، U+06D6، U+06DA، U+06E1
+// حتى يجد البحث "بسم" ذكر الرقية
 
 export const normalizeArabic = (text: string): string => {
   return text
-    .replace(/[ً-ٖٓ-ٰٟـ]/g, '')       // التشكيل + التطويل (U+064B–U+0652, U+0670, U+0640)
+    .replace(/[ً-ٰٟـۖۚۡ]/g, '') // التشكيل والعلامات القرآنية والتطويل
+    .replace(/[ٔۖۚۡ]/g, '') // E2: علامات قرآنية/همزة إضافية
     .replace(/[أإآٱ]/g, 'ا')          // توحيد الألف
     .replace(/ة/g, 'ه')               // التاء المربوطة ← هاء
     .replace(/ى/g, 'ي')               // الألف المقصورة ← ياء
@@ -57,7 +60,9 @@ export const searchZekrText = (
     .filter(({ id }) => !customStore?.deletedAthkar[id])
     .map((zekr) => ({ ...zekr, ...customStore?.editedAthkar[zekr.id] }));
 
-  const custom = Object.entries(customStore?.customAthkar ?? {}).map(([id, zekr]) => ({ ...zekr, id }));
+  const custom = Object.entries(customStore?.customAthkar ?? {})
+    .filter(([id]) => !customStore?.deletedAthkar[id])
+    .map(([id, zekr]) => ({ ...zekr, id }));
   for (const zekr of [...data, ...custom]) {
     if (normalizeArabic(zekr.zekr).includes(normalizedQuery)) {
       results.push({
@@ -71,4 +76,71 @@ export const searchZekrText = (
   }
 
   return results;
+};
+
+// ─── اللحظة والورد المستحق ────────────────────────────────────
+// تبقى هذه الدوال المحلية هنا حتى دمج محرك اللحظات من المسار B.
+// النوافذ هي النوافذ المتفق عليها: صباح 04–11، نهار 11–15:30،
+// مساء 15:30–21، نوم 21–04. لا يتغير ترتيب المجموعات لعرضها.
+
+export type SearchMoment = 'morning' | 'day' | 'evening' | 'night';
+
+export const getSearchMoment = (date = new Date()): SearchMoment => {
+  const minutes = date.getHours() * 60 + date.getMinutes();
+  if (minutes >= 240 && minutes < 660) return 'morning';
+  if (minutes >= 660 && minutes < 930) return 'day';
+  if (minutes >= 930 && minutes < 1260) return 'evening';
+  return 'night';
+};
+
+export const getMomentLabel = (moment: SearchMoment): string => {
+  switch (moment) {
+    case 'morning': return 'بعد الفجر';
+    case 'day': return 'النهار';
+    case 'evening': return 'بعد العصر';
+    case 'night': return 'قبل النوم';
+  }
+};
+
+export const getDueCategory = (moment: SearchMoment): string | null => {
+  switch (moment) {
+    case 'morning': return 'أذكار الصباح';
+    case 'evening': return 'أذكار المساء';
+    case 'night': return 'أذكار النوم';
+    case 'day': return null;
+  }
+};
+
+export const getDueGroupId = (moment: SearchMoment): 'daily' | null =>
+  getDueCategory(moment) === null ? null : 'daily';
+
+export const getCategoryMoment = (category: string): SearchMoment | null => {
+  if (category === 'أذكار الصباح' || category === 'أذكار الاستيقاظ من النوم') {
+    return 'morning';
+  }
+  if (category === 'أذكار المساء') return 'evening';
+  if (category === 'أذكار النوم') return 'night';
+  return null;
+};
+
+export const getSearchResultMoment = (category: string): string => {
+  const moment = getCategoryMoment(category);
+  return moment === null ? 'في أي وقت' : getMomentLabel(moment);
+};
+
+export const sortByMoment = <T extends { category: string; id?: string }>(
+  items: T[],
+  currentMoment: SearchMoment
+): T[] => {
+  const dueCategory = getDueCategory(currentMoment);
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => {
+      const aRank = a.item.category === dueCategory ? 0
+        : a.item.id?.startsWith('custom-') ? 2 : 1;
+      const bRank = b.item.category === dueCategory ? 0
+        : b.item.id?.startsWith('custom-') ? 2 : 1;
+      return aRank - bRank || a.index - b.index;
+    })
+    .map(({ item }) => item);
 };

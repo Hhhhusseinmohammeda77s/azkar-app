@@ -1,0 +1,738 @@
+// app/settings.tsx
+import React, { useCallback, useState, useEffect } from 'react';
+import {
+  View, Text, StyleSheet, ScrollView, Switch, Pressable, TextInput, Alert, Platform, ActivityIndicator, Share,
+} from 'react-native';
+import Slider from '@react-native-community/slider';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import Animated, { useSharedValue, useAnimatedStyle, withTiming, interpolateColor } from 'react-native-reanimated';
+import { spacing, radius, typography, type Colors } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
+import { useSettingsStore } from '@/store/useSettingsStore';
+import { useCustomZekrStore } from '@/store/useCustomZekrStore';
+import { usePreferenceStore } from '@/store/usePreferenceStore';
+import { useTasbeehStore } from '@/store/useTasbeehStore';
+import { useStreakStore } from '@/store/useStreakStore';
+import { requestNotificationPermission, cancelAllNotifications, getHabitSuggestion } from '@/hooks/useNotifications';
+import type { NotificationSettings, Zekr } from '@/types/athkar';
+import { useAuthStore } from '@/store/useAuthStore';
+import { useUpdates } from '@/hooks/useUpdates';
+import UpdateCheckRow from '@/components/ui/UpdateCheckRow';
+import { pluralize } from '@/utils/pluralize';
+import { getMomentLabel, getMomentWindows, setMomentWindows, type Moment } from '@/utils/moments';
+
+type Windows = ReturnType<typeof getMomentWindows>;
+type TimeMethod = 'clock' | 'habit' | 'prayer';
+const moments = ['morning', 'day', 'evening', 'night'] as const;
+const fallbackLabels = { morning: 'الصباح', day: 'النهار', evening: 'المساء', night: 'الليل' };
+
+// Stream F has only a declaration stub. Stream B supplies the runtime at merge.
+// These windows are fallback-only defaults; the engine owns the real values.
+function readWindows(): Windows {
+  try {
+    return getMomentWindows();
+  } catch {
+    return { morning: ['05:00', '11:00'], day: ['11:00', '15:00'], evening: ['15:00', '19:00'], night: ['19:00', '05:00'] };
+  }
+}
+
+function momentLabel(moment: Moment) {
+  try { return getMomentLabel(moment); } catch { return fallbackLabels[moment]; }
+}
+
+function hhmm(hour: number, minute: number) {
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
+// ─── مكون اختيار الوقت ──────────────────────────
+interface TimePickerInputProps {
+  hour: number;
+  minute: number;
+  onChangeTime: (hour: number, minute: number) => void;
+  enabled: boolean;
+}
+
+const TimePickerInput: React.FC<TimePickerInputProps> = React.memo(
+  ({ hour, minute, onChangeTime, enabled }) => {
+    const { colors, createStyles } = useAppTheme();
+    const styles = createStyles(createScreenStyles);
+    const isPm = hour >= 12;
+    const h12 = hour % 12 === 0 ? 12 : hour % 12;
+    const formattedTime = `${String(h12).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+    const [text, setText] = useState(formattedTime);
+
+    // مزامنة النص الداخلي عند تغير الوقت خارجياً
+    useEffect(() => {
+      setText(formattedTime);
+    }, [formattedTime]);
+
+    const handleEndEditing = useCallback(() => {
+      const match = text.match(/^(\d{1,2}):(\d{2})$/);
+      if (match) {
+        const hVal = parseInt(match[1], 10);
+        const mVal = parseInt(match[2], 10);
+        if (hVal >= 1 && hVal <= 12 && mVal >= 0 && mVal <= 59) {
+          // التحويل إلى نظام 24 ساعة
+          let h24 = hVal;
+          if (isPm) {
+            if (h24 !== 12) h24 += 12;
+          } else {
+            if (h24 === 12) h24 = 0;
+          }
+          onChangeTime(h24, mVal);
+          return;
+        }
+      }
+      setText(formattedTime);
+    }, [text, formattedTime, isPm, onChangeTime]);
+
+    const toggleAmPm = useCallback(() => {
+      if (!enabled) return;
+      let newHour = hour;
+      if (isPm) {
+        newHour = hour - 12;
+      } else {
+        newHour = hour + 12;
+      }
+      onChangeTime(newHour, minute);
+    }, [hour, minute, isPm, enabled, onChangeTime]);
+
+    return (
+      <View style={styles.timePickerContainer}>
+        <TextInput
+          style={[styles.timeInput, !enabled && styles.timeInputDisabled]}
+          value={text}
+          onChangeText={setText}
+          onEndEditing={handleEndEditing}
+          keyboardType="numbers-and-punctuation"
+          editable={enabled}
+          placeholder="12:00"
+          placeholderTextColor={colors.textSecondary}
+          textAlign="center"
+          maxLength={5}
+        />
+        <Pressable
+          style={[
+            styles.ampmButton,
+            !enabled && styles.ampmButtonDisabled,
+            isPm ? styles.ampmButtonPm : styles.ampmButtonAm,
+          ]}
+          onPress={toggleAmPm}
+          disabled={!enabled}
+        >
+          <Text style={styles.ampmText}>{isPm ? 'م' : 'ص'}</Text>
+        </Pressable>
+      </View>
+    );
+  }
+);
+TimePickerInput.displayName = 'TimePickerInput';
+
+const ChoicePill = ({ label, selected = false, disabled = false, onPress }: {
+  label: string; selected?: boolean; disabled?: boolean; onPress?: () => void;
+}) => {
+  const { createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ selected, disabled }} disabled={disabled}
+      onPress={onPress} style={[styles.choicePill, selected && styles.selectedPill, disabled && styles.disabledPill]}>
+      <Text style={[styles.choiceText, selected && styles.selectedText]}>{label}</Text>
+    </Pressable>
+  );
+};
+
+const MomentWindowEditor = () => {
+  const { glassStyles, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  const [windows, setWindows] = useState<Windows>(readWindows);
+  const [retryKey, setRetryKey] = useState(0);
+
+  function changeBound(moment: Moment, bound: 0 | 1, hour: number, minute: number) {
+    const previous = windows;
+    const pair: [string, string] = [...previous[moment]];
+    pair[bound] = hhmm(hour, minute);
+    try {
+      setMomentWindows({ [moment]: pair });
+      setWindows({ ...previous, [moment]: pair });
+    } catch {
+      setWindows(previous);
+      // Reset the picker draft even when its numeric props have not changed.
+      setRetryKey(key => key + 1);
+    }
+  }
+
+  return (
+    <View style={[glassStyles.glassPanel, styles.windowEditor]}>
+      {moments.map(moment => (
+        <View key={moment} style={styles.windowRow}>
+          <Text style={styles.windowLabel}>{momentLabel(moment)}</Text>
+          {([0, 1] as const).map(bound => {
+            const [hour, minute] = windows[moment][bound].split(':').map(Number);
+            return (
+              <View key={`${bound}-${retryKey}`} style={styles.windowBound}>
+                <Text style={styles.hint}>{bound === 0 ? 'من' : 'إلى'}</Text>
+                <TimePickerInput hour={hour} minute={minute} enabled
+                  onChangeTime={(h, m) => changeBound(moment, bound, h, m)} />
+              </View>
+            );
+          })}
+        </View>
+      ))}
+    </View>
+  );
+};
+
+// ─── مكون صف الإشعار ─────────────────────────────────────────
+interface NotificationRowProps {
+  title: string;
+  icon: string;
+  enabledKey: keyof NotificationSettings;
+  hourKey: keyof NotificationSettings;
+  minuteKey: keyof NotificationSettings;
+  ward?: 'morning' | 'evening' | 'sleep';
+  timeMethod?: TimeMethod;
+}
+
+const NotificationRow: React.FC<NotificationRowProps> = React.memo(
+  ({ title, icon, enabledKey, hourKey, minuteKey, ward, timeMethod = 'clock' }) => {
+    const { colors, glassStyles, createStyles } = useAppTheme();
+    const styles = createStyles(createScreenStyles);
+    const notifications = useSettingsStore((s) => s.notifications);
+    const updateSetting = useSettingsStore((s) => s.updateNotificationSetting);
+    const reschedule = useSettingsStore((s) => s.rescheduleAllNotifications);
+    const type = useSettingsStore(s => (ward && s.reminderTypes[ward]) ?? 'alarm');
+    const setReminderType = useSettingsStore(s => s.setReminderType);
+    const suggestion = timeMethod === 'habit' && ward ? getHabitSuggestion(ward) : null;
+
+    const isEnabled = notifications[enabledKey] as boolean;
+    const hour = notifications[hourKey] as number;
+    const minute = notifications[minuteKey] as number;
+
+    const handleToggle = useCallback(async (value: boolean) => {
+      updateSetting(enabledKey, value);
+      if (value) {
+        const granted = await requestNotificationPermission();
+        if (!granted) {
+          updateSetting(enabledKey, false);
+          await cancelAllNotifications();
+          Alert.alert('تنبيه', 'يرجى تفعيل صلاحية الإشعارات من إعدادات الجهاز');
+          updateSetting(enabledKey, false);
+          return;
+        }
+      }
+      setTimeout(() => { reschedule(); }, 100);
+    }, [enabledKey, updateSetting, reschedule]);
+
+    const handleTimeChange = useCallback((h: number, m: number) => {
+      updateSetting(hourKey, h);
+      updateSetting(minuteKey, m);
+      setTimeout(() => { reschedule(); }, 100);
+    }, [hourKey, minuteKey, updateSetting, reschedule]);
+
+    return (
+      <View style={[styles.notificationRow, glassStyles.glassPanel]}>
+        <View style={styles.rowTitleContainer}>
+          <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={22} color={colors.primary} />
+          <Text style={styles.rowTitle}>{title}</Text>
+        </View>
+        <View style={styles.rowControls}>
+          <TimePickerInput hour={hour} minute={minute} onChangeTime={handleTimeChange} enabled={isEnabled} />
+          <Switch value={isEnabled} onValueChange={handleToggle}
+            trackColor={{ false: colors.track, true: colors.primary }} thumbColor={colors.textPrimary} style={styles.switchControl} />
+        </View>
+        {timeMethod === 'habit' && ward && (
+          <View style={styles.habitRow}>
+            {suggestion ? (
+              <ChoicePill label={`استخدام وقت عادتي (${hhmm(suggestion.hour, suggestion.minute)})`}
+                onPress={() => handleTimeChange(suggestion.hour, suggestion.minute)} />
+            ) : <Text style={styles.hint}>لا يوجد سجل استخدام بعد لهذا الورد</Text>}
+          </View>
+        )}
+        {isEnabled && ward && (
+          <View style={styles.typeRow}>
+            <ChoicePill label="هادئ" selected={type === 'quiet'} onPress={() => setReminderType(ward, 'quiet')} />
+            <ChoicePill label="منبّه" selected={type === 'alarm'} onPress={() => setReminderType(ward, 'alarm')} />
+          </View>
+        )}
+      </View>
+    );
+  }
+);
+NotificationRow.displayName = 'NotificationRow';
+
+// ─── زر الخط المتحرك ─────────────────────────────────────────
+const FontPill = ({ size, currentSize, onPress }: { size: number, currentSize: number, onPress: () => void }) => {
+  const { colors, glows, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  const isActive = currentSize === size;
+  const progress = useSharedValue(isActive ? 1 : 0);
+
+  useEffect(() => {
+    progress.value = withTiming(isActive ? 1 : 0, { duration: 250 });
+  }, [isActive, progress]);
+
+  const animatedStyle = useAnimatedStyle(() => {
+    const backgroundColor = interpolateColor(progress.value, [0, 1], [colors.surface, colors.primary]);
+    const borderColor = interpolateColor(progress.value, [0, 1], [colors.surfaceBorder, colors.primary]);
+    return { backgroundColor, borderColor };
+  });
+
+  const textAnimatedStyle = useAnimatedStyle(() => {
+    const color = interpolateColor(progress.value, [0, 1], [colors.textSecondary, colors.background]);
+    return { color };
+  });
+
+  return (
+    <Pressable style={styles.fontPillWrapper} onPress={onPress}>
+      <Animated.View style={[styles.fontPill, animatedStyle, isActive && glows.primary, isActive && styles.androidGlowFix]}>
+        <Animated.Text style={[styles.fontPillText, textAnimatedStyle]}>{size}</Animated.Text>
+      </Animated.View>
+    </Pressable>
+  );
+};
+
+const AlignmentPill = ({ title, isActive, onPress }: { title: string; isActive: boolean; onPress: () => void }) => {
+  const { colors, glows, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  const progress = useSharedValue(isActive ? 1 : 0);
+
+  useEffect(() => {
+    progress.value = withTiming(isActive ? 1 : 0, { duration: 250 });
+  }, [isActive, progress]);
+
+  const animatedStyle = useAnimatedStyle(() => {
+    const backgroundColor = interpolateColor(progress.value, [0, 1], [colors.surface, colors.primary]);
+    const borderColor = interpolateColor(progress.value, [0, 1], [colors.track, colors.primary]);
+    return { backgroundColor, borderColor };
+  });
+
+  const textAnimatedStyle = useAnimatedStyle(() => {
+    const color = interpolateColor(progress.value, [0, 1], [colors.textSecondary, colors.background]);
+    return { color };
+  });
+
+  return (
+    <Pressable style={styles.fontPillWrapper} onPress={onPress}>
+      <Animated.View style={[styles.fontPill, animatedStyle, isActive && glows.primary, isActive && styles.androidGlowFix]}>
+        <Animated.Text style={[styles.fontPillText, textAnimatedStyle, styles.alignmentText]}>{title}</Animated.Text>
+      </Animated.View>
+    </Pressable>
+  );
+};
+
+function plainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+interface Backup {
+  version: 1;
+  customAthkar: Record<string, Zekr>;
+  editedAthkar: Record<string, Partial<Zekr>>;
+  deletedAthkar: Record<string, boolean>;
+  favorites: string[];
+}
+
+function validBackup(value: unknown): value is Backup {
+  return plainObject(value) && value.version === 1 &&
+    plainObject(value.customAthkar) && Object.values(value.customAthkar).every(entry =>
+      plainObject(entry) && typeof entry.text === 'string' && typeof entry.category === 'string') &&
+    plainObject(value.editedAthkar) && Object.values(value.editedAthkar).every(plainObject) &&
+    plainObject(value.deletedAthkar) && Object.values(value.deletedAthkar).every(flag => typeof flag === 'boolean') &&
+    Array.isArray(value.favorites) && value.favorites.every(id => typeof id === 'string');
+}
+
+const BackupCard = () => {
+  const { colors, glassStyles, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  const [paste, setPaste] = useState('');
+  const [status, setStatus] = useState<'success' | 'invalid' | 'shareError' | null>(null);
+
+  const exportBackup = async () => {
+    setStatus(null);
+    try {
+      const { customAthkar, editedAthkar, deletedAthkar } = useCustomZekrStore.getState();
+      const { favorites } = usePreferenceStore.getState();
+      const data = { version: 1, exportedAt: new Date().toISOString(), customAthkar, editedAthkar, deletedAthkar, favorites };
+      await Share.share({ message: JSON.stringify(data, null, 2), title: 'نسخة احتياطية من أذكارك' });
+    } catch {
+      setStatus('shareError');
+    }
+  };
+
+  const importBackup = () => {
+    try {
+      const data: unknown = JSON.parse(paste);
+      if (!validBackup(data)) throw new Error('Invalid backup');
+      const { addCustomZekr, editZekr, deleteZekr } = useCustomZekrStore.getState();
+      // addCustomZekr generates new IDs for imported custom entries.
+      for (const { category, ...rest } of Object.values(data.customAthkar)) addCustomZekr(category, rest);
+      for (const [id, changes] of Object.entries(data.editedAthkar)) editZekr(id, changes);
+      for (const [id, deleted] of Object.entries(data.deletedAthkar)) if (deleted === true) deleteZekr(id);
+      for (const id of data.favorites) {
+        const { favorites, toggleFavorite } = usePreferenceStore.getState();
+        if (!favorites.includes(id)) toggleFavorite(id);
+      }
+      setPaste('');
+      setStatus('success');
+    } catch {
+      setStatus('invalid');
+    }
+  };
+
+  return (
+    <View style={[glassStyles.glassPanel, styles.backupCard]}>
+      <Text style={styles.windowLabel}>نسخة احتياطية</Text>
+      <ChoicePill label="تصدير نسخة احتياطية" onPress={exportBackup} />
+      <TextInput multiline style={styles.importInput} value={paste} onChangeText={text => { setPaste(text); setStatus(null); }}
+        placeholder="الصق نص النسخة الاحتياطية هنا…" placeholderTextColor={colors.textSecondary} autoCapitalize="none" autoCorrect={false} />
+      <ChoicePill label="استيراد" onPress={importBackup} />
+      {status && <Text accessibilityLiveRegion="polite" style={[styles.statusText, status !== 'success' && styles.errorText]}>
+        {status === 'success' ? 'تم الاستيراد بنجاح' : status === 'invalid' ? 'ملف غير صالح — تأكد من نص النسخة الاحتياطية' : 'تعذّرت مشاركة النسخة الاحتياطية'}
+      </Text>}
+    </View>
+  );
+};
+
+// ─── الشاشة الرئيسية ─────────────────────────────────────────
+const SettingsScreen = () => {
+  const { colors, glassStyles, glows, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  const themeMode = useSettingsStore((s) => s.themeMode);
+  const setThemeMode = useSettingsStore((s) => s.setThemeMode);
+  const athkarFontSize = useSettingsStore((s) => s.athkarFontSize);
+  const setFontSize = useSettingsStore((s) => s.setAthkarFontSize);
+  const fontSizes: Array<number> = [16, 20, 24, 28, 32, 36, 40];
+  const anyEnabled = useSettingsStore(({ notifications: n }) => n.morningEnabled || n.eveningEnabled || n.sleepEnabled || n.fridayEnabled);
+  const [timeMethod, setTimeMethod] = useState<TimeMethod>('clock');
+
+  const user = useAuthStore((s) => s.user);
+  const signOut = useAuthStore((s) => s.signOut);
+  const resetSkip = useAuthStore((s) => s.resetSkip);
+  const retrySync = useAuthStore((s) => s.retrySync);
+  const authLoading = useAuthStore((s) => s.loading);
+  const syncStatus = useAuthStore((s) => s.syncStatus);
+  const syncError = useAuthStore((s) => s.syncError);
+
+  const { status: updateStatus, errorMessage: updateErrorMessage, checkForUpdates, applyUpdate } = useUpdates();
+  const [permissionWarning, setPermissionWarning] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    const reconcile = async () => {
+      const granted = await useSettingsStore.getState().reconcileNotificationPermission();
+      if (!mounted) return;
+      setPermissionWarning(!granted);
+    };
+    void reconcile();
+    return () => { mounted = false; };
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    const message = 'هل أنت متأكد من تسجيل الخروج؟ سيتم محاولة رفع بياناتك قبل الخروج، وإن تعذّر الاتصال تبقى محفوظة على هذا الجهاز.';
+    if (Platform.OS === 'web') {
+      if (window.confirm(message)) await signOut();
+    } else {
+      Alert.alert('تسجيل الخروج', message, [
+        { text: 'إلغاء', style: 'cancel' },
+        { text: 'تسجيل خروج', style: 'destructive', onPress: async () => { await signOut(); } },
+      ]);
+    }
+  }, [signOut]);
+
+  const deletedAthkar = useCustomZekrStore((s) => s.deletedAthkar);
+  const restoreAllDeleted = useCustomZekrStore((s) => s.restoreAllDeleted);
+  const deletedCount = Object.keys(deletedAthkar).length;
+  const deletedLabel = pluralize(deletedCount, { one: 'ذكر محذوف', two: 'ذكران محذوفان', few: 'أذكار محذوفة', many: 'ذكرًا محذوفًا' });
+
+  const handleRestoreAll = useCallback(() => {
+    if (Platform.OS === 'web') {
+      if (window.confirm(`سيتم استعادة ${deletedLabel}. هل أنت متأكد؟`)) restoreAllDeleted();
+    } else {
+      Alert.alert('استعادة الأذكار', `سيتم استعادة ${deletedLabel}`, [
+        { text: 'إلغاء', style: 'cancel' },
+        { text: 'استعادة', onPress: restoreAllDeleted },
+      ]);
+    }
+  }, [deletedLabel, restoreAllDeleted]);
+
+  const handleGlobalReset = useCallback(() => {
+    const performReset = async () => {
+      await useSettingsStore.getState().clearStore();
+      useCustomZekrStore.getState().clearStore();
+      usePreferenceStore.getState().clearStore();
+      useTasbeehStore.getState().clearStore();
+      useStreakStore.getState().clearStore();
+    };
+
+    if (Platform.OS === 'web') {
+      if (window.confirm('هل أنت متأكد من تهيئة التطبيق بالكامل؟ لا يمكن التراجع عن هذا الإجراء وسيتم حذف جميع البيانات والإحصائيات والتقدم والخط والمفضلة والإعدادات.')) {
+        performReset();
+      }
+    } else {
+      Alert.alert(
+        'إعادة ضبط التطبيق بالكامل',
+        'هل أنت متأكد من تهيئة التطبيق بالكامل؟ لا يمكن التراجع عن هذا الإجراء وسيتم حذف جميع البيانات والإحصائيات والتقدم والخط والمفضلة والإعدادات.',
+        [
+          { text: 'إلغاء', style: 'cancel' },
+          { text: 'إعادة ضبط كل شيء', style: 'destructive', onPress: performReset },
+        ]
+      );
+    }
+  }, []);
+
+  return (
+    <SafeAreaView style={styles.container} edges={['bottom']}>
+      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        <Text style={styles.sectionTitle}>الحساب والمزامنة</Text>
+        {user ? (
+          <View style={[glassStyles.glassPanel, styles.accountCard]}>
+            <View style={styles.accountHeader}>
+              <View style={styles.avatarCircle}>
+                <Ionicons name="person" size={24} color={colors.primary} />
+              </View>
+              <View style={styles.accountInfo}>
+                <Text style={styles.usernameText}>{user.user_metadata?.username || 'مستخدم الأذكار'}</Text>
+                <Text style={styles.emailText}>{user.email}</Text>
+              </View>
+            </View>
+            <View style={styles.badgeRow}>
+              <View style={[styles.badge, styles.badgeBorder]}>
+                <Ionicons
+                  name={syncStatus === 'synced' ? 'cloud-done-outline' : syncStatus === 'syncing' ? 'sync-outline' : 'cloud-offline-outline'}
+                  size={14} color={syncStatus === 'offline' ? colors.secondary : colors.primary} style={styles.badgeIcon} />
+                <Text style={[styles.badgeText, syncStatus === 'offline' && styles.offlineText]}>
+                  {syncStatus === 'synced' ? 'تمت المزامنة السحابية' : syncStatus === 'syncing' ? 'جارٍ رفع البيانات…' : 'المزامنة غير متاحة — محفوظ محلياً'}
+                </Text>
+              </View>
+              {syncError && (
+                <Pressable onPress={retrySync} accessibilityRole="button">
+                  <Text style={styles.syncRetryText}>{syncError} اضغط لإعادة المحاولة.</Text>
+                </Pressable>
+              )}
+            </View>
+            <Pressable style={({ pressed }) => [styles.logoutButton, pressed && styles.logoutPressed, authLoading && styles.loading]}
+              onPress={handleLogout} disabled={authLoading}>
+              {authLoading ? <ActivityIndicator size="small" color={colors.danger} /> : (
+                <>
+                  <Ionicons name="log-out-outline" size={18} color={colors.danger} style={styles.accountButtonIcon} />
+                  <Text style={styles.logoutButtonText}>تسجيل الخروج</Text>
+                </>
+              )}
+            </Pressable>
+          </View>
+        ) : (
+          <View style={[glassStyles.glassPanel, styles.guestCard]}>
+            <View style={styles.accountHeader}>
+              <View style={[styles.avatarCircle, styles.guestAvatar]}>
+                <Ionicons name="cloud-offline-outline" size={24} color={colors.secondary} />
+              </View>
+              <View style={styles.accountInfo}>
+                <Text style={styles.usernameText}>حساب زائر (غير مسجل)</Text>
+                <Text style={styles.guestWarningText}>بياناتك تُحفظ محلياً فقط وعرضة للضياع في حال حذف التطبيق.</Text>
+              </View>
+            </View>
+            <Pressable style={({ pressed }) => [styles.loginLinkButton, pressed && styles.pressed, glows.primary, styles.androidGlowFix]}
+              onPress={resetSkip}>
+              <Ionicons name="person-add-outline" size={18} color={colors.background} style={styles.accountButtonIcon} />
+              <Text style={styles.loginLinkButtonText}>إنشاء حساب أو تسجيل دخول</Text>
+            </Pressable>
+          </View>
+        )}
+
+        <Text style={styles.sectionTitle}>الأوقات والتذكيرات</Text>
+        <MomentWindowEditor />
+        <View style={styles.methodRow}>
+          <ChoicePill label="الساعة" selected={timeMethod === 'clock'} onPress={() => setTimeMethod('clock')} />
+          <ChoicePill label="من عادتي" selected={timeMethod === 'habit'} onPress={() => setTimeMethod('habit')} />
+          <ChoicePill label="أوقات الصلاة — قريباً" disabled />
+        </View>
+        {permissionWarning && anyEnabled && (
+          <Text style={styles.permissionWarning}>صلاحية الإشعارات غير مفعّلة من إعدادات الجهاز. فعّلها ثم أعد تشغيل التذكير.</Text>
+        )}
+        <NotificationRow ward="morning" timeMethod={timeMethod} title="أذكار الصباح" icon="sunny-outline" enabledKey="morningEnabled" hourKey="morningHour" minuteKey="morningMinute" />
+        <NotificationRow ward="evening" timeMethod={timeMethod} title="أذكار المساء" icon="partly-sunny-outline" enabledKey="eveningEnabled" hourKey="eveningHour" minuteKey="eveningMinute" />
+        <NotificationRow ward="sleep" timeMethod={timeMethod} title="أذكار النوم" icon="moon-outline" enabledKey="sleepEnabled" hourKey="sleepHour" minuteKey="sleepMinute" />
+        <NotificationRow title="يوم الجمعة" icon="calendar-outline" enabledKey="fridayEnabled" hourKey="fridayHour" minuteKey="fridayMinute" />
+        <Text style={styles.hint}>{`إذا تجاهلت تذكيراً ${pluralize(3, { one: 'مرة', two: 'مرتان', few: 'مرات', many: 'مرة' })} متتالية يتوقف أسبوعاً، ثم يعود بتذكير أسبوعي واحد.`}</Text>
+
+        <Text style={styles.sectionTitle}>القراءة والمظهر</Text>
+        <Text style={styles.sliderLabel}>حجم خط الأذكار</Text>
+        <View style={styles.fontSizeRow}>
+          {fontSizes.map((size) => (
+            <FontPill key={size} size={size} currentSize={athkarFontSize} onPress={() => setFontSize(size)} />
+          ))}
+        </View>
+        <View style={[glassStyles.glassPanel, styles.sliderContainer]}>
+          <Text style={styles.sliderLabel}>تعديل دقيق ({athkarFontSize})</Text>
+          <Slider style={styles.slider} minimumValue={16} maximumValue={60} step={1} value={athkarFontSize}
+            onValueChange={setFontSize} minimumTrackTintColor={colors.primary} maximumTrackTintColor={colors.surfaceBorder}
+            thumbTintColor={colors.textPrimary} />
+        </View>
+        <View style={[glassStyles.glassPanel, styles.previewCard]}>
+          <Text style={[styles.previewText, { fontSize: athkarFontSize, lineHeight: athkarFontSize * 1.8 }]}>
+            بِسْمِ اللَّهِ الرَّحْمَنِ الرَّحِيمِ
+            (هذا نص تجريبي لمعاينة الحجم والمحاذاة، سيتم تطبيقه على جميع الأذكار في التطبيق)
+          </Text>
+        </View>
+        <Text style={styles.cardLabel}>المظهر</Text>
+        <View style={styles.alignmentRow}>
+          <AlignmentPill title="داكن" isActive={themeMode === 'dark'} onPress={() => setThemeMode('dark')} />
+          <AlignmentPill title="فاتح" isActive={themeMode === 'light'} onPress={() => setThemeMode('light')} />
+        </View>
+
+        <Text style={styles.sectionTitle}>البيانات</Text>
+        <BackupCard />
+        {deletedCount > 0 && (
+          <View style={[glassStyles.glassPanel, styles.restoreSection]}>
+            <View style={styles.restoreHeader}>
+              <Ionicons name="trash-outline" size={18} color={colors.dangerText} style={styles.actionIcon} />
+              <Text style={styles.restoreSectionTitle}>إدارة الأذكار المحذوفة</Text>
+            </View>
+            <Text style={styles.restoreCountText}>{`يوجد ${deletedLabel}`}</Text>
+            <Pressable style={({ pressed }) => [styles.restoreButton, pressed && styles.pressed]} onPress={handleRestoreAll}
+              accessible={true} accessibilityLabel="استعادة جميع الأذكار المحذوفة" accessibilityRole="button">
+              <Ionicons name="refresh-outline" size={18} color={colors.background} style={styles.actionIcon} />
+              <Text style={styles.restoreButtonText}>استعادة جميع الأذكار</Text>
+            </Pressable>
+          </View>
+        )}
+        <Text style={styles.cardLabel}>تحديثات التطبيق</Text>
+        <UpdateCheckRow status={updateStatus} errorMessage={updateErrorMessage}
+          onPress={updateStatus === 'available' ? applyUpdate : checkForUpdates} />
+        <Text style={styles.cardLabel}>إعادة ضبط التطبيق</Text>
+        <View style={[glassStyles.glassPanel, styles.resetSection]}>
+          <View style={styles.restoreHeader}>
+            <Ionicons name="warning-outline" size={18} color={colors.danger} style={styles.actionIcon} />
+            <Text style={styles.resetSectionTitle}>تهيئة التطبيق بالكامل</Text>
+          </View>
+          <Text style={styles.restoreCountText}>
+            سيتم تصفير كل شيء للتطبيق كأنه تم تثبيته لأول مرة (حذف التقدم اليومي، السلاسل، التحليلات، الإعدادات، المفضلة، والتعديلات بالكامل).
+          </Text>
+          <Pressable style={({ pressed }) => [styles.resetButton, pressed && styles.pressed]} onPress={handleGlobalReset}
+            accessible={true} accessibilityLabel="تهيئة التطبيق بالكامل" accessibilityRole="button">
+            <Ionicons name="trash-bin-outline" size={18} color={colors.white} style={styles.actionIcon} />
+            <Text style={styles.resetButtonText}>إعادة تعيين كافة البيانات</Text>
+          </Pressable>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
+  );
+};
+
+export default SettingsScreen;
+
+const createScreenStyles = (colors: Colors) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.background },
+  scrollContent: { padding: spacing.lg, paddingBottom: spacing.xl },
+  sectionTitle: {
+    fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm,
+    color: colors.textSecondary, textAlign: 'auto', marginBottom: spacing.sm, marginTop: spacing.lg,
+  },
+  cardLabel: {
+    fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm,
+    color: colors.textSecondary, textAlign: 'auto', marginBottom: spacing.sm, marginTop: spacing.lg,
+  },
+  permissionWarning: {
+    fontFamily: typography.fonts.ui, fontSize: typography.sizes.xs, color: colors.dangerText, textAlign: 'auto',
+    lineHeight: typography.sizes.xs * typography.lineHeights.ui, marginBottom: spacing.sm,
+  },
+  windowEditor: { padding: spacing.md, gap: spacing.md },
+  windowRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  windowLabel: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, textAlign: 'auto' },
+  windowBound: { gap: spacing.xs },
+  methodRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: spacing.sm, marginVertical: spacing.md },
+  typeRow: { width: '100%', flexDirection: 'row-reverse', gap: spacing.xs },
+  choicePill: { borderWidth: 1, borderColor: colors.surfaceBorder, backgroundColor: colors.surface, borderRadius: radius.full,
+    alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
+  selectedPill: { borderColor: colors.primary, backgroundColor: colors.primary },
+  disabledPill: { opacity: 0.5 },
+  choiceText: { color: colors.textPrimary, fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm },
+  selectedText: { color: colors.background },
+  habitRow: { width: '100%', flexDirection: 'row-reverse' },
+  hint: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.xs, color: colors.textSecondary, textAlign: 'auto' },
+  backupCard: { padding: spacing.md, gap: spacing.sm },
+  importInput: { minHeight: 90, padding: spacing.sm, textAlignVertical: 'top', textAlign: 'auto', color: colors.textPrimary,
+    fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, backgroundColor: colors.surfaceHighlight,
+    borderColor: colors.surfaceBorder, borderWidth: 1, borderRadius: radius.md },
+  statusText: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.primary, textAlign: 'auto' },
+  errorText: { color: colors.dangerText },
+  notificationRow: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', padding: spacing.md,
+    marginBottom: spacing.sm, flexWrap: 'wrap', gap: spacing.sm },
+  rowTitleContainer: { flexDirection: 'row-reverse', alignItems: 'center', flexShrink: 1 },
+  rowTitle: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.base, color: colors.textPrimary,
+    textAlign: 'auto', marginRight: spacing.sm, flexShrink: 1 },
+  rowControls: { flexDirection: 'row-reverse', alignItems: 'center', gap: spacing.sm },
+  switchControl: { marginLeft: spacing.sm },
+  timePickerContainer: { flexDirection: 'row-reverse', alignItems: 'center', gap: spacing.xs },
+  timeInput: {
+    fontFamily: typography.fonts.ui, fontSize: typography.sizes.base,
+    color: colors.textPrimary, backgroundColor: colors.surfaceHighlight,
+    borderRadius: radius.sm, paddingVertical: spacing.xs, paddingHorizontal: spacing.sm,
+    textAlign: 'center', minWidth: 60, height: 36,
+  },
+  timeInputDisabled: { opacity: 0.4 },
+  ampmButton: { justifyContent: 'center', alignItems: 'center', borderRadius: radius.sm, paddingHorizontal: spacing.sm,
+    minWidth: 36, height: 36, backgroundColor: colors.surfaceHighlight, borderWidth: 1, borderColor: colors.surfaceBorder },
+  ampmButtonAm: { borderColor: colors.primaryBorder },
+  ampmButtonPm: { borderColor: colors.secondaryBorder },
+  ampmButtonDisabled: { opacity: 0.4 },
+  ampmText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.textPrimary },
+  fontSizeRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', justifyContent: 'center', gap: spacing.sm },
+  alignmentRow: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: spacing.md, marginBottom: spacing.md },
+  alignmentText: { fontSize: typography.sizes.sm },
+  fontPillWrapper: { flex: 1, minWidth: 40 },
+  fontPill: { height: 36, borderRadius: 18, borderWidth: 1, justifyContent: 'center', alignItems: 'center', width: '100%' },
+  fontPillText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base },
+  androidGlowFix: { borderWidth: 1.5, borderColor: colors.primary },
+  previewCard: { padding: spacing.lg, borderLeftWidth: 3, borderLeftColor: colors.primary },
+  previewText: {
+    fontFamily: typography.fonts.athkar, color: colors.textPrimary,
+    // المحاذاة الطبيعية (يمين للعربية) — 'right' يعكسها React Native على Android مع RTL فتظهر يساراً.
+    textAlign: 'auto', writingDirection: 'rtl',
+  },
+  restoreSection: { marginTop: spacing.xl, padding: spacing.md, borderColor: colors.dangerTextBorder },
+  restoreHeader: { flexDirection: 'row-reverse', alignItems: 'center', marginBottom: spacing.xs },
+  restoreSectionTitle: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.dangerText, textAlign: 'auto' },
+  restoreCountText: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary,
+    textAlign: 'auto', marginBottom: spacing.md },
+  restoreButton: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary,
+    borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
+  restoreButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.background, textAlign: 'auto' },
+  sliderContainer: { padding: spacing.md, marginBottom: spacing.md, alignItems: 'center' },
+  slider: { width: '100%', height: 40 },
+  sliderLabel: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary, marginBottom: spacing.sm },
+  resetSection: { marginTop: spacing.xl, padding: spacing.md, borderColor: colors.dangerSoftBorder },
+  resetSectionTitle: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.danger, textAlign: 'auto' },
+  resetButton: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', backgroundColor: colors.danger,
+    borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
+  resetButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.white, textAlign: 'auto' },
+  accountCard: { padding: spacing.md, marginBottom: spacing.md },
+  guestCard: { padding: spacing.md, marginBottom: spacing.md, borderColor: colors.secondarySoftBorder },
+  accountHeader: { flexDirection: 'row-reverse', alignItems: 'center', gap: spacing.md },
+  avatarCircle: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.primarySurface, justifyContent: 'center', alignItems: 'center' },
+  guestAvatar: { backgroundColor: colors.secondarySurface },
+  accountInfo: { flex: 1, alignItems: 'flex-start' },
+  usernameText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, textAlign: 'right', width: '100%' },
+  emailText: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary, textAlign: 'right', width: '100%', marginTop: 2 },
+  guestWarningText: { fontFamily: typography.fonts.ui, fontSize: 12, color: colors.textSecondary, textAlign: 'auto', width: '100%', marginTop: 4, lineHeight: 16 },
+  badgeRow: { flexDirection: 'row-reverse', marginTop: spacing.sm },
+  badge: { flexDirection: 'row-reverse', alignItems: 'center', borderWidth: 1, borderRadius: radius.full, paddingVertical: 2, paddingHorizontal: spacing.sm },
+  badgeBorder: { borderColor: colors.primarySoftBorder },
+  badgeIcon: { marginLeft: 4 },
+  accountButtonIcon: { marginLeft: 6 },
+  actionIcon: { marginLeft: spacing.sm },
+  badgeText: { fontFamily: typography.fonts.ui, fontSize: 10, color: colors.primary },
+  offlineText: { color: colors.secondary },
+  syncRetryText: { fontFamily: typography.fonts.ui, fontSize: 12, color: colors.dangerText, textAlign: 'auto' },
+  logoutButton: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.dangerBorder,
+    borderRadius: radius.md, paddingVertical: spacing.sm, marginTop: spacing.md, backgroundColor: colors.dangerSurface },
+  pressed: { opacity: 0.85 },
+  logoutPressed: { opacity: 0.8 },
+  loading: { opacity: 0.6 },
+  logoutButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.danger },
+  loginLinkButton: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary,
+    borderRadius: radius.md, paddingVertical: spacing.sm, marginTop: spacing.md },
+  loginLinkButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.background },
+});

@@ -30,7 +30,7 @@ const UpdateCheckRow: React.FC<UpdateCheckRowProps> = React.memo(({ status, erro
   const isLoading = status === 'checking' || status === 'downloading' || status === 'reloading';
   const isDisabled = status === 'unavailable' || isLoading;
   const isAvailable = status === 'available';
-  const statusColor = status === 'error' ? colors.secondary : isAvailable || status === 'upToDate' ? colors.primary : colors.textSecondary;
+  const statusColor = status === 'error' ? colors.danger : isAvailable || status === 'upToDate' ? colors.primary : colors.textSecondary;
   const iconName = status === 'error' ? 'alert-circle-outline' : isAvailable ? 'download-outline' : 'cloud-download-outline';
 
   return (
@@ -127,7 +127,7 @@ const styles = StyleSheet.create({
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.xs,
     lineHeight: typography.sizes.xs * typography.lineHeights.ui,
-    color: colors.textSecondary,
+    color: colors.dangerText,
     textAlign: 'auto',
     writingDirection: 'rtl',
   },

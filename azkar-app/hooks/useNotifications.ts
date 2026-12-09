@@ -2,8 +2,20 @@
 // إدارة الإشعارات المحلية — expo-notifications فقط
 
 import * as Notifications from 'expo-notifications';
-import { Platform } from 'react-native';
-import { NotificationSettings } from '@/types/athkar';
+import { AppState, Platform } from 'react-native';
+import { createMMKV } from 'react-native-mmkv';
+import { useStreakStore } from '@/store/useStreakStore';
+import { useTasbeehStore } from '@/store/useTasbeehStore';
+import { DEFAULT_NOTIFICATION_SETTINGS, type NotificationSettings } from '@/types/athkar';
+import { getTodayDateString } from '@/utils/athkarHelpers';
+import {
+  getCurrentMoment,
+  getMomentWindows,
+  setMomentWindows,
+  getMomentLabel,
+  getNightModeOverride,
+  setNightModeOverride,
+} from '@/utils/moments';
 
 // ─── إعداد طريقة عرض الإشعار عند فتح التطبيق ───────────────
 
@@ -17,6 +29,135 @@ Notifications.setNotificationHandler({
   }),
 });
 
+const wards = ['morning', 'evening', 'sleep'] as const;
+type Ward = (typeof wards)[number];
+
+const wardDetails = {
+  morning: { category: 'أذكار الصباح', title: 'تذكير ورد الصباح', moment: 'morning' },
+  evening: { category: 'أذكار المساء', title: 'تذكير ورد المساء', moment: 'evening' },
+  sleep: { category: 'أذكار النوم', title: 'تذكير ورد النوم', moment: 'night' },
+} as const;
+
+const isWard = (value: unknown): value is Ward =>
+  value === 'morning' || value === 'evening' || value === 'sleep';
+
+export const getHabitSuggestion = (ward: Ward): { hour: number; minute: number } | null => {
+  const timestamp = useTasbeehStore.getState().lastEntryTimestamp[wardDetails[ward].category];
+  if (timestamp == null) return null;
+
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return null;
+  return { hour: date.getHours(), minute: date.getMinutes() };
+};
+
+type IgnoreState = {
+  ignores: Partial<Record<Ward, number>>;
+  pausedUntil: Partial<Record<Ward, number>>;
+  lastCountedDate: Partial<Record<Ward, string>>;
+};
+
+let ignoreStorage: ReturnType<typeof createMMKV> | undefined;
+
+const getIgnoreStorage = () =>
+  (ignoreStorage ??= createMMKV({ id: 'notification-ignore-storage' }));
+
+const readIgnoreState = (): IgnoreState => {
+  try {
+    const raw = getIgnoreStorage().getString('ignoreState');
+    if (raw) {
+      const state: Partial<IgnoreState> = JSON.parse(raw);
+      return {
+        ignores: state.ignores ?? {},
+        pausedUntil: state.pausedUntil ?? {},
+        lastCountedDate: state.lastCountedDate ?? {},
+      };
+    }
+  } catch {
+    // Scheduling can continue with daily reminders when storage is unavailable.
+  }
+  return { ignores: {}, pausedUntil: {}, lastCountedDate: {} };
+};
+
+export const evaluateReminderIgnores = (settings: NotificationSettings): void => {
+  const now = new Date();
+  const today = getTodayDateString();
+  const completion = useStreakStore.getState().completionHistory[today];
+  const state = readIgnoreState();
+  let changed = false;
+
+  for (const ward of wards) {
+    if (!settings[`${ward}Enabled`]) continue;
+
+    const complete = Array.isArray(completion)
+      ? completion.some((category) => category === ward)
+      : Boolean(completion?.[ward]);
+
+    if (complete) {
+      if (state.ignores[ward]) {
+        state.ignores[ward] = 0;
+        changed = true;
+      }
+      continue;
+    }
+
+    if ((state.pausedUntil[ward] ?? 0) > now.getTime() || state.lastCountedDate[ward] === today) {
+      continue;
+    }
+
+    const reminderTime = new Date(now.getTime());
+    reminderTime.setHours(settings[`${ward}Hour`], settings[`${ward}Minute`], 0, 0);
+    if (now.getTime() <= reminderTime.getTime()) continue;
+
+    state.lastCountedDate[ward] = today;
+    const ignores = (state.ignores[ward] ?? 0) + 1;
+    if (ignores >= 3) {
+      state.pausedUntil[ward] = now.getTime() + 7 * 24 * 60 * 60 * 1000;
+      state.ignores[ward] = 0;
+    } else {
+      state.ignores[ward] = ignores;
+    }
+    changed = true;
+  }
+
+  if (changed) getIgnoreStorage().set('ignoreState', JSON.stringify(state));
+};
+
+// ASSUMPTION: "ignored" means the reminder time passed and the ward is still
+// incomplete when the app becomes active. A user who never opens the app is
+// never counted. Read MMKV directly because the settings store imports this file.
+try {
+  let settingsStorage: ReturnType<typeof createMMKV> | undefined;
+  AppState.addEventListener('change', (appState) => {
+    if (appState !== 'active') return;
+
+    try {
+      let settings = DEFAULT_NOTIFICATION_SETTINGS;
+      try {
+        settingsStorage ??= createMMKV({ id: 'settings-storage' });
+        const raw = settingsStorage.getString('notificationSettings');
+        if (raw) {
+          const parsed: NotificationSettings = JSON.parse(raw);
+          if (wards.every((ward) =>
+            typeof parsed[`${ward}Enabled`] === 'boolean' &&
+            Number.isInteger(parsed[`${ward}Hour`]) &&
+            Number.isInteger(parsed[`${ward}Minute`])
+          )) {
+            settings = parsed;
+          }
+        }
+      } catch {
+        // Use the defaults if the persisted settings cannot be read.
+      }
+
+      evaluateReminderIgnores(settings);
+    } catch {
+      // Foreground transitions must succeed even if a store is unavailable.
+    }
+  });
+} catch {
+  // AppState may be unavailable during native initialization.
+}
+
 // ─── طلب الصلاحيات ───────────────────────────────────────────
 
 export const requestNotificationPermission = async (): Promise<boolean> => {
@@ -26,6 +167,16 @@ export const requestNotificationPermission = async (): Promise<boolean> => {
         identifier: 'OPEN',
         buttonTitle: 'افتح الأذكار',
         options: { opensAppToForeground: true },
+      },
+      {
+        identifier: 'MARK_DONE',
+        buttonTitle: 'أكملت',
+        options: { opensAppToForeground: false },
+      },
+      {
+        identifier: 'SNOOZE_30',
+        buttonTitle: 'أجّل 30 دقيقة',
+        options: { opensAppToForeground: false },
       },
     ]);
 
@@ -59,12 +210,41 @@ export const hasNotificationPermission = async (): Promise<boolean> => {
   }
 };
 
+export const handleNotificationAction = async (
+  response: Notifications.NotificationResponse
+): Promise<void> => {
+  const { actionIdentifier } = response;
+  const { content } = response.notification.request;
+  const ward = content.data?.ward;
+  if (!isWard(ward)) return;
+
+  if (actionIdentifier === 'MARK_DONE') {
+    useStreakStore.getState().markCategoryComplete(ward, getTodayDateString());
+  } else if (actionIdentifier === 'SNOOZE_30') {
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: content.title,
+        body: content.body,
+        data: content.data,
+        sound: content.sound ?? false,
+        categoryIdentifier: 'ATHKAR',
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: new Date(Date.now() + 30 * 60 * 1000),
+        channelId: Platform.OS === 'android' ? 'default' : undefined,
+      },
+    });
+  }
+};
+
 // ─── جدولة جميع الإشعارات ────────────────────────────────────
 
 let scheduleRevision = 0;
 
 export const scheduleAllNotifications = async (
-  settings: NotificationSettings
+  settings: NotificationSettings,
+  reminderTypes?: Partial<Record<Ward, 'quiet' | 'alarm'>>
 ): Promise<void> => {
   const revision = ++scheduleRevision;
   await Notifications.cancelAllScheduledNotificationsAsync();
@@ -75,58 +255,42 @@ export const scheduleAllNotifications = async (
     await Notifications.scheduleNotificationAsync(request);
   };
 
-  if (settings.morningEnabled) {
-    await schedule({
-      content: {
-        title: 'أذكار الصباح 🌅',
-        body: 'ابدأ يومك بذكر الله يحفظك ويرعاك.',
-        sound: true,
-        categoryIdentifier: 'ATHKAR',
-        data: { url: `/athkar/${encodeURIComponent('أذكار الصباح')}` },
-      },
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.DAILY,
-        channelId,
-        hour: settings.morningHour,
-        minute: settings.morningMinute,
-      },
-    });
-  }
+  const { pausedUntil } = readIgnoreState();
+  for (const ward of wards) {
+    if (!settings[`${ward}Enabled`]) continue;
 
-  if (settings.eveningEnabled) {
-    await schedule({
-      content: {
-        title: 'أذكار المساء 🌇',
-        body: 'لا تنسَ ورد المساء قبل أن يأتي الليل.',
-        sound: true,
-        categoryIdentifier: 'ATHKAR',
-        data: { url: `/athkar/${encodeURIComponent('أذكار المساء')}` },
-      },
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.DAILY,
-        channelId,
-        hour: settings.eveningHour,
-        minute: settings.eveningMinute,
-      },
-    });
-  }
+    const { title, category, moment } = wardDetails[ward];
+    const hour = settings[`${ward}Hour`];
+    const minute = settings[`${ward}Minute`];
+    const clock = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+    const content = {
+      title,
+      body: `${getMomentLabel(moment)}، ${clock} — ابدأ وردك الآن`,
+      sound: reminderTypes?.[ward] !== 'quiet',
+      categoryIdentifier: 'ATHKAR',
+      data: { url: `/athkar/${encodeURIComponent(category)}`, ward },
+    };
 
-  if (settings.sleepEnabled) {
-    await schedule({
-      content: {
-        title: 'أذكار النوم 🌙',
-        body: 'اختم يومك بذكر الله قبل أن تنام.',
-        sound: true,
-        categoryIdentifier: 'ATHKAR',
-        data: { url: `/athkar/${encodeURIComponent('أذكار النوم')}` },
-      },
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.DAILY,
-        channelId,
-        hour: settings.sleepHour,
-        minute: settings.sleepMinute,
-      },
-    });
+    const now = new Date();
+    if ((pausedUntil[ward] ?? 0) > now.getTime()) {
+      const date = new Date(now.getTime());
+      date.setDate(date.getDate() + 7);
+      date.setHours(hour, minute, 0, 0);
+      await schedule({
+        content,
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, channelId, date },
+      });
+    } else {
+      await schedule({
+        content,
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DAILY,
+          channelId,
+          hour,
+          minute,
+        },
+      });
+    }
   }
 
   if (settings.fridayEnabled) {

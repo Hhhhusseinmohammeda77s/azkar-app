@@ -2,8 +2,9 @@
 // بانر طلب تفعيل الإشعارات
 
 import React, { useState, useCallback, useEffect } from 'react';
-import { View, Text, StyleSheet, Pressable } from 'react-native';
+import { AppState, Linking, View, Text, StyleSheet, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as Notifications from 'expo-notifications';
 import { createMMKV } from 'react-native-mmkv';
 import { spacing, radius, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
@@ -17,26 +18,44 @@ export const NotificationBanner: React.FC = () => {
   const styles = createStyles(createScreenStyles);
   const [isVisible, setIsVisible] = useState(false);
   const [isDismissed, setIsDismissed] = useState(false);
+  const notifications = useSettingsStore((state) => state.notifications);
+  const reminderEnabled = notifications.morningEnabled || notifications.eveningEnabled ||
+    notifications.sleepEnabled || notifications.fridayEnabled;
   const rescheduleAllNotifications = useSettingsStore(
     (state) => state.rescheduleAllNotifications
   );
 
   useEffect(() => {
-    const wasDismissed = bannerStorage.getBoolean('bannerDismissed');
-    if (!wasDismissed) {
-      setIsVisible(true);
-    }
-  }, []);
-
-  const handleEnable = useCallback(async () => {
-    const granted = await requestNotificationPermission();
-    if (granted) {
-      await rescheduleAllNotifications();
-    }
-    bannerStorage.set('bannerDismissed', true);
-    setIsDismissed(true);
     setIsVisible(false);
-  }, [rescheduleAllNotifications]);
+    if (!reminderEnabled || isDismissed || bannerStorage.getBoolean('bannerDismissed')) return;
+
+    let revision = 0;
+    const checkPermission = async () => {
+      const currentRevision = ++revision;
+      try {
+        const { status } = await Notifications.getPermissionsAsync();
+        if (currentRevision === revision) {
+          setIsVisible(status !== 'granted' && !bannerStorage.getBoolean('bannerDismissed'));
+        }
+      } catch {
+        if (currentRevision === revision) setIsVisible(false);
+      }
+    };
+
+    void checkPermission();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void checkPermission();
+      } else {
+        revision++;
+        setIsVisible(false);
+      }
+    });
+    return () => {
+      revision++;
+      subscription.remove();
+    };
+  }, [isDismissed, reminderEnabled]);
 
   const handleDismiss = useCallback(() => {
     bannerStorage.set('bannerDismissed', true);
@@ -44,7 +63,22 @@ export const NotificationBanner: React.FC = () => {
     setIsVisible(false);
   }, []);
 
-  if (!isVisible || isDismissed) return null;
+  const handleEnable = useCallback(async () => {
+    const { status } = await Notifications.getPermissionsAsync();
+    if (status === 'denied') {
+      await Linking.openSettings();
+      // The settings screen reconciles permission when the user returns.
+      handleDismiss();
+      return;
+    }
+    const granted = status === 'granted' || await requestNotificationPermission();
+    handleDismiss();
+    if (granted) {
+      await rescheduleAllNotifications();
+    }
+  }, [handleDismiss, rescheduleAllNotifications]);
+
+  if (!isVisible || isDismissed || !reminderEnabled) return null;
 
   return (
     <View style={styles.banner}>

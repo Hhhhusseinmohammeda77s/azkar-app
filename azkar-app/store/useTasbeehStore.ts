@@ -47,6 +47,8 @@ interface TasbeehState {
   clearStore: () => void;
   hydrateForOwner: () => void;
   removeProgressForIds: (ids: string[]) => void;
+  // Wave 3 (Toast undo): put back a zekr's saved today-count after a delete+undo.
+  restoreProgress: (id: string, count: number) => void;
 }
 
 // ─── Store ────────────────────────────────────────────────────
@@ -192,6 +194,13 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
       saveOwnedValue(storage, 'dailyProgress', dailyProgress);
       saveOwnedValue(storage, 'completedToday', completedToday);
       set({ dailyProgress, completedToday });
+    },
+
+    restoreProgress: (id, count) => {
+      if (count <= 0) return;
+      const dailyProgress = { ...get().dailyProgress, [id]: count };
+      saveOwnedValue(storage, 'dailyProgress', dailyProgress);
+      set({ dailyProgress });
     },
 
     hydrateForOwner: () => {

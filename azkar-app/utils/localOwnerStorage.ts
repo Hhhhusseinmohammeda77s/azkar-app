@@ -16,7 +16,7 @@ export const loadOwnedValue = <T>(
   fallback: T
 ): T => {
   const ownedKey = getOwnedStorageKey(key);
-  const saved = storage.getString(ownedKey) ?? (owner ? undefined : storage.getString(key));
+  const saved = storage.getString(ownedKey) ?? storage.getString(key);
   if (!saved) return fallback;
   try {
     const parsed = JSON.parse(saved) as T;
@@ -35,7 +35,7 @@ const readOwnedString = (
   key: string
 ): string | undefined => {
   const ownedKey = getOwnedStorageKey(key);
-  const saved = storage.getString(ownedKey) ?? (owner ? undefined : storage.getString(key));
+  const saved = storage.getString(ownedKey) ?? storage.getString(key);
   if (saved !== undefined && owner) {
     storage.set(ownedKey, saved);
     storage.remove(key);

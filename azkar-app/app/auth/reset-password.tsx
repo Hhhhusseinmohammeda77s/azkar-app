@@ -12,11 +12,14 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, radius, spacing, typography } from '@/constants/theme';
-import { glassStyles } from '@/utils/glassStyles';
+import { radius, spacing, typography, type Colors } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
+import { arabicAuthErrorMessage } from '@/utils/authCallback';
 import { supabase } from '@/utils/supabase';
 
 export default function ResetPasswordScreen() {
+  const { colors, glassStyles, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
   const router = useRouter();
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
@@ -41,8 +44,8 @@ export default function ResetPasswordScreen() {
       if (error) throw error;
       setSucceeded(true);
       setMessage('تم تغيير كلمة المرور بنجاح.');
-    } catch {
-      setMessage('تعذر تغيير كلمة المرور. افتح رابط إعادة التعيين من بريدك مرة أخرى.');
+    } catch (error) {
+      setMessage(arabicAuthErrorMessage(error));
     } finally {
       setLoading(false);
     }
@@ -99,7 +102,7 @@ export default function ResetPasswordScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createScreenStyles = (colors: Colors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   scrollContent: {
     flexGrow: 1,
@@ -128,7 +131,7 @@ const styles = StyleSheet.create({
   message: {
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.sm,
-    color: colors.secondary,
+    color: colors.dangerText,
     textAlign: 'center',
     marginBottom: spacing.md,
   },

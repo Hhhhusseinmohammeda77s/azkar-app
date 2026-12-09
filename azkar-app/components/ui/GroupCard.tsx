@@ -1,31 +1,52 @@
 // components/ui/GroupCard.tsx
-// بطاقة المجموعة الرئيسية — الشاشة الرئيسية
+// بطاقة المجموعة — تقدم موحد وشارة اللحظة دون تغيير ترتيب المكتبة
 
-import React, { useCallback } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import Animated, { FadeInDown } from 'react-native-reanimated';
-import { spacing, typography, type Colors } from '@/constants/theme';
+import { spacing, typography, radius, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import type { GroupId } from '@/constants/groups';
+import { pluralize } from '@/utils/pluralize';
+import { getGroupCompletionRatio } from '@/utils/athkarHelpers';
+import { useTasbeehStore } from '@/store/useTasbeehStore';
 
 interface GroupCardProps {
   id: GroupId;
   title: string;
   icon: string;
   categoryCount: number;
-  progress: number; // 0 to 1
-  index: number; // For staggered animation
+  /** @deprecated استخدم `categories` الجديدة. للتوافق مع الشاشة القديمة (app/index.tsx). */
+  categories?: readonly string[];
+  index: number;
+  isDue?: boolean;
+  /** @deprecated التقدم يُحسب من التعريف المشترك؛ يبقى للتوافق مع الشاشة القديمة. */
+  progress?: number;
 }
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export const GroupCard: React.FC<GroupCardProps> = React.memo(
-  ({ id, title, icon, categoryCount, progress, index }) => {
+  ({ id, title, icon, categoryCount, categories, index, isDue = false }) => {
     const { colors, glassStyles, createStyles } = useAppTheme();
     const styles = createStyles(createScreenStyles);
     const router = useRouter();
+    const dailyProgress = useTasbeehStore((state) => state.dailyProgress);
+
+    // For backward compatibility: derive categories from groups.ts if not provided
+    const { getGroupById } = require('@/constants/groups');
+    const group = useMemo(() => getGroupById(id), [id]);
+    const resolvedCategories = categories ?? group?.categories ?? [];
+
+    const progress = useMemo(
+      () => getGroupCompletionRatio(resolvedCategories, dailyProgress),
+      [resolvedCategories, dailyProgress]
+    );
+    const categoryLabel = pluralize(categoryCount, {
+      one: 'فئة', two: 'فئتان', few: 'فئات', many: 'فئة',
+    });
 
     const handlePress = useCallback(() => {
       router.push(`/group/${id}`);
@@ -41,12 +62,18 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(
           styles.card,
           glassStyles.glassPanelLg,
           pressed && { opacity: 0.85 },
+          isDue && styles.cardDue,
           isCompleted && styles.cardCompleted,
         ]}
         accessible={true}
-        accessibilityLabel={`مجموعة ${title}، ${categoryCount} فئة`}
+        accessibilityLabel={`مجموعة ${title}، ${categoryLabel}${isDue ? '، الورد المستحق الآن' : ''}، اكتمل ${Math.round(progress * 100)} بالمئة`}
         accessibilityRole="button"
       >
+        {isDue && (
+          <View style={styles.nowBadge}>
+            <Text style={styles.nowText}>الآن</Text>
+          </View>
+        )}
         <View style={styles.content}>
           <View style={styles.iconCircle}>
             <Ionicons
@@ -58,10 +85,15 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(
           <Text style={styles.title} numberOfLines={2}>
             {title}
           </Text>
-          <Text style={styles.subtitle}>{categoryCount} فئة</Text>
+          <Text style={styles.subtitle}>{categoryLabel}</Text>
+          <Text style={styles.progressText}>اكتمل {Math.round(progress * 100)}٪</Text>
         </View>
-
-        <View style={styles.progressTrack}>
+        <View
+          style={styles.progressTrack}
+          accessibilityRole="progressbar"
+          accessibilityLabel={`تقدم ${title}`}
+          accessibilityValue={{ min: 0, max: 100, now: Math.round(progress * 100) }}
+        >
           <View
             style={[
               styles.progressFill,
@@ -80,12 +112,31 @@ GroupCard.displayName = 'GroupCard';
 const createScreenStyles = (colors: Colors) => StyleSheet.create({
   card: {
     width: '48%',
-    minHeight: 130,
+    minHeight: 150,
     marginBottom: spacing.md,
-    overflow: 'hidden', // to keep the progress bar inside radius
+    overflow: 'hidden',
+  },
+  cardDue: {
+    borderColor: colors.primary,
+    borderWidth: 2,
+    backgroundColor: colors.primarySurfaceSoft,
   },
   cardCompleted: {
     borderColor: colors.success,
+  },
+  nowBadge: {
+    position: 'absolute',
+    top: spacing.sm,
+    right: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.full,
+    backgroundColor: colors.primary,
+  },
+  nowText: {
+    fontFamily: typography.fonts.uiBold,
+    fontSize: typography.sizes.sm,
+    color: colors.onAccent,
   },
   content: {
     padding: spacing.md,
@@ -97,7 +148,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: colors.primarySurfaceStrong, // colors.primary at 15% opacity
+    backgroundColor: colors.primarySurfaceStrong,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: spacing.sm,
@@ -107,13 +158,20 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: typography.sizes.base,
     color: colors.textPrimary,
     textAlign: 'center',
-    marginBottom: 4,
+    marginBottom: spacing.xs,
   },
   subtitle: {
     fontFamily: typography.fonts.ui,
-    fontSize: typography.sizes.xs,
+    fontSize: typography.sizes.sm,
     color: colors.textSecondary,
     textAlign: 'center',
+  },
+  progressText: {
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.sm,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    marginTop: spacing.xs,
   },
   progressTrack: {
     height: 3,

@@ -1,5 +1,6 @@
 // components/ui/SearchZekrCard.tsx
-// بطاقة نتيجة بحث في نص ذكر — الضغط عليها يفتح فئة الذكر
+// بطاقة نتيجة بحث في نص ذكر — الضغط عليها يفتح الفئة عند الذكر نفسه
+// سياق النتيجة (الفئة + اللحظة) + تصحيحات E21 للجمع
 
 import React, { useCallback } from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
@@ -8,23 +9,44 @@ import { useRouter } from 'expo-router';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { spacing, typography, radius, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
+import { getSearchResultMoment } from '@/utils/searchHelpers';
+import { pluralize } from '@/utils/pluralize';
 import type { ZekrSearchResult } from '@/utils/searchHelpers';
 
 interface SearchZekrCardProps {
   result: ZekrSearchResult;
+  onPress?: () => void;
+  dueCategory?: string;
 }
 
 export const SearchZekrCard: React.FC<SearchZekrCardProps> = React.memo(
-  ({ result }) => {
+  ({ result, onPress, dueCategory }) => {
     const { colors, glassStyles, createStyles } = useAppTheme();
     const styles = createStyles(createScreenStyles);
     const router = useRouter();
     const checkAndResetIfNewDay = useTasbeehStore((state) => state.checkAndResetIfNewDay);
 
+    const momentLabel = getSearchResultMoment(result.category);
+    const isDue = dueCategory && result.category === dueCategory;
+
     const handlePress = useCallback(() => {
-      checkAndResetIfNewDay();
-      router.push(`/athkar/${encodeURIComponent(result.category)}`);
-    }, [router, result.category, checkAndResetIfNewDay]);
+      if (onPress) {
+        onPress();
+      } else {
+        checkAndResetIfNewDay();
+        router.push(`/athkar/${encodeURIComponent(result.category)}`);
+      }
+    }, [onPress, router, result.category, checkAndResetIfNewDay]);
+
+    // عدد غير معروف يعرض «—» ولا يُدَّعى أنه مرة واحدة.
+    const countLabel = typeof result.count === 'number' && result.count > 0
+      ? pluralize(result.count, {
+          one: 'مرة',
+          two: 'مرتان',
+          few: 'مرات',
+          many: 'مرة',
+        })
+      : '—';
 
     return (
       <View style={styles.cardContainer}>
@@ -34,17 +56,23 @@ export const SearchZekrCard: React.FC<SearchZekrCardProps> = React.memo(
             styles.card,
             glassStyles.glassPanel,
             pressed && { opacity: 0.85 },
+            isDue && styles.cardDue,
           ]}
           accessible={true}
-          accessibilityLabel={`ذكر من ${result.category}`}
+          accessibilityLabel={`ذكر من ${result.category}${isDue ? '، الورد المستحق الآن' : ''}`}
           accessibilityRole="button"
         >
           <Text style={styles.zekrText} numberOfLines={2}>
             {result.zekr}
           </Text>
           <View style={styles.metaRow}>
-            <Text style={styles.categoryText}>{result.category}</Text>
-            <Text style={styles.countText}>• {result.count > 0 ? result.count : 1} مرة</Text>
+            <View style={styles.contextContainer}>
+              <Text style={styles.categoryText}>{result.category}</Text>
+              <Text style={[styles.momentText, isDue && styles.momentTextDue]}>
+                {isDue ? '🕐 ' : ''}{momentLabel}
+              </Text>
+            </View>
+            <Text style={styles.countText}>• {countLabel}</Text>
             <View style={styles.chevronContainer}>
               <Ionicons
                 name="chevron-back-outline"
@@ -70,6 +98,10 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     borderRadius: radius.md,
     overflow: 'hidden',
   },
+  cardDue: {
+    borderColor: colors.primary,
+    borderWidth: 1,
+  },
   zekrText: {
     fontFamily: typography.fonts.athkar,
     fontSize: typography.sizes.lg,
@@ -83,12 +115,27 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
+  contextContainer: {
+    flex: 1,
+  },
   categoryText: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.sm,
     lineHeight: typography.sizes.sm * typography.lineHeights.ui,
     color: colors.textHighlight,
     textAlign: 'auto',
+  },
+  momentText: {
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.xs,
+    lineHeight: typography.sizes.xs * typography.lineHeights.ui,
+    color: colors.textSecondary,
+    textAlign: 'auto',
+    marginTop: 2,
+  },
+  momentTextDue: {
+    color: colors.primary,
+    fontFamily: typography.fonts.uiBold,
   },
   countText: {
     fontFamily: typography.fonts.ui,

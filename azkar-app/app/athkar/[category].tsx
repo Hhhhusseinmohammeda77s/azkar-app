@@ -12,9 +12,12 @@ import { AthkarCard } from '@/components/features/AthkarCard';
 import { ZekrEditModal } from '@/components/features/ZekrEditModal';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { useCustomZekrStore } from '@/store/useCustomZekrStore';
+import { useToast } from '@/components/ui/Toast';
 import { usePreferenceStore } from '@/store/usePreferenceStore';
+import { useSettingsStore } from '@/store/useSettingsStore';
 import { useStreakStore, getTodayString } from '@/store/useStreakStore';
 import { getMergedAthkar } from '@/utils/athkarHelpers';
+import { normalizeArabic } from '@/utils/searchHelpers';
 import type { ZekrWithProgress } from '@/types/athkar';
 
 const FONT_SIZES = [20, 24, 28, 32, 36];
@@ -22,11 +25,13 @@ const FONT_SIZES = [20, 24, 28, 32, 36];
 const AthkarScreen = () => {
   const { colors, createStyles } = useAppTheme();
   const styles = createStyles(createScreenStyles);
-  const { category } = useLocalSearchParams<{ category: string }>();
-  const navigation   = useNavigation();
+  const { category, highlight } = useLocalSearchParams<{ category: string; highlight?: string }>();
+  const navigation = useNavigation();
   const router = useRouter();
-  const goHome = useCallback(() => router.replace('/'), [router]);
+  const goHome = useCallback(() => router.replace('/(tabs)'), [router]);
   const dailyProgress = useTasbeehStore((state) => state.dailyProgress);
+  const incrementCount = useTasbeehStore((s) => s.incrementCount);
+  const globalSize = useSettingsStore((s) => s.athkarFontSize);
 
   const customAthkar      = useCustomZekrStore((s) => s.customAthkar);
   const editedAthkar      = useCustomZekrStore((s) => s.editedAthkar);
@@ -35,6 +40,8 @@ const AthkarScreen = () => {
   const addCustomZekr     = useCustomZekrStore((s) => s.addCustomZekr);
   const editZekr          = useCustomZekrStore((s) => s.editZekr);
   const deleteZekr        = useCustomZekrStore((s) => s.deleteZekr);
+  const restoreZekr       = useCustomZekrStore((s) => s.restoreZekr);
+  const { showToast }     = useToast();
   const setLocalFontSize  = useCustomZekrStore((s) => s.setLocalFontSize);
   const resetCategoryCustomizations = useCustomZekrStore((s) => s.resetCategoryCustomizations);
 
@@ -42,16 +49,19 @@ const AthkarScreen = () => {
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [isAddMode, setIsAddMode] = useState(false);
   const [showFontPicker, setShowFontPicker] = useState(false);
-  // مفتاح آخر إتمام سُجِّل للسلسلة (فئة + يوم) — يمنع التكرار ويتجدد بتغيّر الفئة أو اليوم
   const [markedKey, setMarkedKey] = useState<string | null>(null);
   const markCategoryComplete = useStreakStore((s) => s.markCategoryComplete);
-  // بيانات الذكر المحفوظة للتعديل — نحفظها قبل إغلاق الـ Bottom Sheet
   const [editingZekrData, setEditingZekrData] = useState<{
     id: string; zekr: string; description: string; reference: string; count: number;
   } | null>(null);
 
   const bottomSheetRef = useRef<BottomSheet>(null);
   const snapPoints = useMemo(() => ['48%'], []);
+  const flashListRef = useRef<React.ComponentRef<typeof FlashList<ZekrWithProgress>>>(null);
+  const [listLoaded, setListLoaded] = useState(false);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const manualScroll = useRef(false);
+  const [barHeight, setBarHeight] = useState(48);
 
   const checkAndResetIfNewDay = useTasbeehStore((s) => s.checkAndResetIfNewDay);
   useFocusEffect(useCallback(() => {
@@ -93,9 +103,37 @@ const AthkarScreen = () => {
   );
 
   const allCompleted = completedCount === athkarList.length && athkarList.length > 0;
+  const firstIncompleteIndex = athkarList.findIndex((z) => !z.isCompleted);
+  const firstIncomplete = athkarList[firstIncompleteIndex];
+  const highlightIndex = useMemo(() => {
+    if (typeof highlight !== 'string' || !highlight) return -1;
+    const target = normalizeArabic(highlight);
+    return athkarList.findIndex((item) => normalizeArabic(item.id) === target);
+  }, [athkarList, highlight]);
+  const matchId = athkarList[highlightIndex]?.id;
+
+  const scrollApproximately = useCallback(async (index: number) => {
+    const list = flashListRef.current;
+    if (!list || index < 0) return;
+    manualScroll.current = false;
+    try {
+      await list.scrollToIndex({ index, viewPosition: 0.1, animated: true });
+    } catch {
+      if (list === flashListRef.current && !manualScroll.current && navigation.isFocused()) {
+        list.scrollToOffset({ offset: index * 240, animated: true });
+      }
+    }
+  }, [navigation]);
+
+  useFocusEffect(useCallback(() => {
+    if (listLoaded && matchId !== undefined) {
+      setHighlightedId(matchId);
+      void scrollApproximately(highlightIndex);
+    }
+    return () => setHighlightedId(null);
+  }, [decodedCategory, highlight, listLoaded, matchId, highlightIndex, scrollApproximately]));
 
   // ─── ربط إتمام الفئة مع نظام السلسلة ───────────────────────
-  // نستخدم allCompleted (مساواة دقيقة) لا تقريب النسبة — 199/200 = 99.5% كانت تُقرَّب إلى 100%
   useEffect(() => {
     if (!allCompleted) return;
     const today = getTodayString();
@@ -111,7 +149,6 @@ const AthkarScreen = () => {
     setMarkedKey(key);
   }, [allCompleted, decodedCategory, markedKey, markCategoryComplete]);
 
-  // ─── فتح Bottom Sheet إدارة الذكر ─────────────────────────
   const handleManage = useCallback((zekrId: string) => {
     setSelectedZekrId(zekrId);
     setShowFontPicker(false);
@@ -124,7 +161,6 @@ const AthkarScreen = () => {
     setShowFontPicker(false);
   }, []);
 
-  // ─── المشاركة ─────────────────────────────────────────────
   const handleShare = useCallback(async () => {
     const zekr = athkarList.find((z) => z.id === selectedZekrId);
     if (!zekr) return;
@@ -133,11 +169,11 @@ const AthkarScreen = () => {
     const message = [
       zekr.zekr,
       '',
-      zekr.description ? `الفضل: ${zekr.description}` : '',
-      zekr.reference   ? `المرجع: ${zekr.reference}`  : '',
+      ...(zekr.description ? [`الفضل: ${zekr.description}`] : []),
+      ...(zekr.reference ? [`المرجع: ${zekr.reference}`] : []),
       '',
       '📿 من تطبيق أذكار المسلم',
-    ].filter(Boolean).join('\n');
+    ].join('\n');
 
     try {
       await Share.share({ message });
@@ -146,7 +182,6 @@ const AthkarScreen = () => {
     }
   }, [selectedZekrId, athkarList, closeSheet]);
 
-  // ─── فتح التعديل ──────────────────────────────────────────
   const handleEdit = useCallback(() => {
     const zekr = athkarList.find((z) => z.id === selectedZekrId);
     if (!zekr) return;
@@ -155,29 +190,39 @@ const AthkarScreen = () => {
       zekr:        zekr.zekr,
       description: zekr.description ?? '',
       reference:   zekr.reference   ?? '',
-      count:       zekr.count,
+      // عدد غير معروف: حقل التعديل يبدأ من 1 (سلوك النافذة نفسه).
+      count:       typeof zekr.count === 'number' ? zekr.count : 1,
     });
     setIsAddMode(false);
     setEditModalVisible(true);
     closeSheet();
   }, [athkarList, selectedZekrId, closeSheet]);
 
-  // ─── الحذف مع تأكيد ───────────────────────────────────────
   const handleDelete = useCallback(() => {
     const zekrIdToDel = selectedZekrId;
     closeSheet();
     if (!zekrIdToDel) return;
 
-    // الأذكار المخصصة تُحذف نهائياً (الاستعادة من الإعدادات تشمل أذكار JSON فقط)
     const isCustom = zekrIdToDel.startsWith('custom-');
     const restoreNote = isCustom
-      ? 'سيتم حذفه نهائياً ولا يمكن استعادته.'
+      ? 'يمكنك التراجع عنه خلال 5 ثوانٍ بعد الحذف.'
       : 'يمكنك استعادته لاحقاً من الإعدادات.';
 
+    const confirmDelete = () => {
+      deleteZekr(zekrIdToDel);
+      // Wave 3: soft-delete + 5s undo via Toast (restores the record + today's count).
+      showToast({
+        message: 'تم حذف الذكر',
+        actionLabel: 'تراجع',
+        onAction: () => restoreZekr(zekrIdToDel),
+        durationMs: 5000,
+        variant: 'undo',
+      });
+    };
     setTimeout(() => {
       if (Platform.OS === 'web') {
         if (window.confirm(`هل أنت متأكد من حذف الذكر؟ ${restoreNote}`)) {
-          deleteZekr(zekrIdToDel);
+          confirmDelete();
         }
       } else {
         Alert.alert(
@@ -188,15 +233,14 @@ const AthkarScreen = () => {
             {
               text: 'حذف',
               style: 'destructive',
-              onPress: () => deleteZekr(zekrIdToDel),
+              onPress: confirmDelete,
             },
           ]
         );
       }
     }, 150);
-  }, [closeSheet, selectedZekrId, deleteZekr]);
+  }, [closeSheet, selectedZekrId, deleteZekr, restoreZekr, showToast]);
 
-  // ─── نقل للأعلى والأسفل ───────────────────────────────────
   const handleMoveUp = useCallback(() => {
     if (!selectedZekrId) return;
     const fullListIds = athkarList.map(z => z.id);
@@ -209,7 +253,6 @@ const AthkarScreen = () => {
     moveZekr(decodedCategory, selectedZekrId, 'down', fullListIds);
   }, [selectedZekrId, decodedCategory, athkarList, moveZekr]);
 
-  // ─── حفظ التعديل / الإضافة ────────────────────────────────
   const handleSaveZekr = useCallback((data: { zekr: string; description: string; reference: string; count: number }) => {
     if (isAddMode) {
       addCustomZekr(decodedCategory, {
@@ -255,18 +298,26 @@ const AthkarScreen = () => {
         zekr={item}
         onManage={handleManage}
         localFontSize={localFontOverrides[item.id]}
+        highlighted={highlightedId === item.id}
       />
     ),
-    [handleManage, localFontOverrides]
+    [handleManage, localFontOverrides, highlightedId]
   );
 
   const keyExtractor = useCallback((item: ZekrWithProgress) => item.id, []);
+  const openAdd = () => {
+    setIsAddMode(true);
+    setSelectedZekrId(null);
+    setEditModalVisible(true);
+  };
+  const defaultActive = selectedZekrId !== null &&
+    (localFontOverrides[selectedZekrId] ?? globalSize) === globalSize;
 
   const categoryControls = (
     <View style={styles.headerRow}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
         <Pressable
-          onPress={() => { setIsAddMode(true); setSelectedZekrId(null); setEditModalVisible(true); }}
+          onPress={openAdd}
           style={({ pressed }) => [styles.addBtn, pressed && { opacity: 0.7 }]}
           accessibilityLabel="إضافة ذكر جديد"
         >
@@ -302,9 +353,12 @@ const AthkarScreen = () => {
   if (!decodedCategory || athkarList.length === 0) {
     return (
       <SafeAreaView style={styles.container} edges={['bottom']}>
-        <View style={styles.emptyHeader}>{categoryControls}</View>
+        <View style={styles.header}>{categoryControls}</View>
         <View style={styles.emptyContainer}>
-          <Text style={styles.emptyText}>لا توجد أذكار في هذه الفئة</Text>
+          <Text style={styles.emptyText}>لا توجد أذكار هنا بعد</Text>
+          <Pressable style={styles.homeButton} onPress={openAdd} accessibilityRole="button">
+            <Text style={styles.homeButtonText}>إضافة ذكر جديد</Text>
+          </Pressable>
           <Pressable style={styles.homeButton} onPress={goHome} accessibilityRole="button">
             <Text style={styles.homeButtonText}>العودة إلى الرئيسية</Text>
           </Pressable>
@@ -316,30 +370,46 @@ const AthkarScreen = () => {
 
   return (
     <SafeAreaView style={styles.container} edges={['bottom']}>
-      <FlashList
-        data={athkarList}
-        renderItem={renderItem}
-        keyExtractor={keyExtractor}
-        ListHeaderComponent={
-          <View style={styles.header}>
-            {categoryControls}
-            {allCompleted && (
-              <View style={styles.completedBanner}>
-                <Text style={styles.completedText}>ما شاء الله، أتممت هذا الورد</Text>
-              </View>
-            )}
+      <View style={styles.header}>
+        {categoryControls}
+        {completedCount > 0 && !allCompleted && (
+          <Pressable style={styles.actionButton} accessibilityRole="button"
+            onPress={() => void scrollApproximately(firstIncompleteIndex)}>
+            <Text style={styles.actionText}>متابعة من قرب موضع التوقف</Text>
+          </Pressable>
+        )}
+        {allCompleted && (
+          <View style={styles.completedBanner}>
+            <Text style={styles.completedText}>ما شاء الله، أتممت هذا الورد</Text>
           </View>
-        }
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
-        extraData={{ dailyProgress, localFontOverrides }}
-      />
-
-      {/* ─── ZekrEditModal ─────────────────────────────── */}
+        )}
+      </View>
+      <View style={styles.listArea}>
+        <FlashList
+          ref={flashListRef}
+          data={athkarList}
+          renderItem={renderItem}
+          keyExtractor={keyExtractor}
+          onLoad={() => setListLoaded(true)}
+          onScrollBeginDrag={() => { manualScroll.current = true; setHighlightedId(null); }}
+          onScroll={() => { if (manualScroll.current && highlightedId !== null) setHighlightedId(null); }}
+          contentContainerStyle={{ ...styles.listContent, paddingBottom: 120 + barHeight }}
+          showsVerticalScrollIndicator={false}
+          extraData={{ dailyProgress, localFontOverrides, highlightedId }}
+        />
+        {firstIncomplete && (
+          <View style={styles.bottomBar} onLayout={(e) => setBarHeight(e.nativeEvent.layout.height)}>
+            <Pressable style={styles.actionButton} accessibilityRole="button" onPress={() => {
+              incrementCount(firstIncomplete.id, typeof firstIncomplete.count === 'number' && firstIncomplete.count > 0 ? firstIncomplete.count : 1);
+            }}>
+              <Text style={styles.actionText} numberOfLines={2}>
+                احتساب الذكر التالي: {firstIncomplete.zekr.slice(0, 25)}{firstIncomplete.zekr.length > 25 ? '…' : ''}
+              </Text>
+            </Pressable>
+          </View>
+        )}
+      </View>
       {editModal}
-
-
-      {/* ─── Bottom Sheet إدارة الذكر ─────────────────── */}
       <BottomSheet
         ref={bottomSheetRef}
         index={-1}
@@ -351,20 +421,10 @@ const AthkarScreen = () => {
       >
         <BottomSheetView style={styles.sheetContent}>
           <Text style={styles.sheetTitle}>إدارة الذكر</Text>
-
-          {/* مشاركة */}
           <SheetRow icon="share-social-outline" label="مشاركة الذكر" onPress={handleShare} />
-
-          {/* نقل للأعلى */}
           <SheetRow icon="arrow-up-outline" label="نقل للأعلى" onPress={handleMoveUp} />
-
-          {/* نقل للأسفل */}
           <SheetRow icon="arrow-down-outline" label="نقل للأسفل" onPress={handleMoveDown} />
-
-          {/* تعديل */}
           <SheetRow icon="create-outline" label="تعديل الذكر" onPress={handleEdit} />
-
-          {/* حجم الخط */}
           <SheetRow
             icon="text-outline"
             label="حجم الخط لهذا الذكر"
@@ -372,8 +432,17 @@ const AthkarScreen = () => {
           />
           {showFontPicker && selectedZekrId && (
             <View style={styles.fontPillRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="استعادة حجم الخط الافتراضي لهذا الذكر"
+                accessibilityState={{ selected: defaultActive }}
+                onPress={() => setLocalFontSize(selectedZekrId, globalSize)}
+                style={[styles.fontPill, defaultActive && styles.fontPillActive]}
+              >
+                <Text style={[styles.fontPillText, defaultActive && styles.fontPillTextActive]}>افتراضي</Text>
+              </Pressable>
               {FONT_SIZES.map((size) => {
-                const active = (localFontOverrides[selectedZekrId] ?? 0) === size;
+                const active = !defaultActive && localFontOverrides[selectedZekrId] === size;
                 return (
                   <Pressable
                     key={size}
@@ -388,17 +457,13 @@ const AthkarScreen = () => {
               })}
             </View>
           )}
-
-          {/* حذف */}
           <SheetRow icon="trash-outline" label="حذف الذكر" onPress={handleDelete} danger />
         </BottomSheetView>
       </BottomSheet>
-
     </SafeAreaView>
   );
 };
 
-// ─── SheetRow — صف قابل للضغط في Bottom Sheet ────────────────
 interface SheetRowProps {
   icon: string;
   label: string;
@@ -428,8 +493,8 @@ const SheetRow: React.FC<SheetRowProps> = ({ icon, label, onPress, danger }) => 
 export default AthkarScreen;
 
 const createScreenStyles = (colors: Colors) => StyleSheet.create({
-  container:    { flex: 1, backgroundColor: colors.background },
-  header:       { paddingBottom: spacing.md },
+  container: { flex: 1, backgroundColor: colors.background },
+  header: { paddingVertical: spacing.md, paddingHorizontal: spacing.lg },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -457,69 +522,20 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     color: colors.success,
     fontSize: typography.sizes.base,
   },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: colors.overlayLight,
-    justifyContent: 'center',
-    alignItems: 'center',
+  listArea: { flex: 1 },
+  listContent: { paddingHorizontal: spacing.lg, paddingTop: spacing.md },
+  bottomBar: {
+    position: 'absolute', bottom: 0, left: 0, right: 0, minHeight: 48,
+    paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, backgroundColor: colors.background,
   },
-  resumeModalContainer: {
-    backgroundColor: colors.surface,
-    padding: spacing.xl,
-    borderRadius: 24,
-    width: '85%',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: colors.surfaceHighlight,
+  actionButton: {
+    minHeight: 48, backgroundColor: colors.primary, borderRadius: radius.md,
+    alignItems: 'center', justifyContent: 'center', padding: spacing.sm,
   },
-  resumeModalTitle: {
-    fontFamily: typography.fonts.uiBold,
-    fontSize: typography.sizes.lg,
-    color: colors.textPrimary,
-    marginBottom: spacing.sm,
+  actionText: {
+    color: colors.onAccent, fontFamily: typography.fonts.uiBold,
+    fontSize: typography.sizes.base, textAlign: 'center',
   },
-  resumeModalText: {
-    fontFamily: typography.fonts.ui,
-    fontSize: typography.sizes.base,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    marginBottom: spacing.xl,
-  },
-  resumeModalButtons: {
-    flexDirection: 'row',
-    gap: spacing.md,
-    width: '100%',
-  },
-  resumeModalButton: {
-    flex: 1,
-    paddingVertical: spacing.md,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  resumeModalButtonCancel: {
-    backgroundColor: 'transparent',
-    borderWidth: 1,
-    borderColor: colors.surfaceHighlight,
-  },
-  resumeModalButtonConfirm: {
-    backgroundColor: colors.primary,
-  },
-  resumeModalButtonText: {
-    fontFamily: typography.fonts.uiBold,
-    color: colors.onAccent,
-    fontSize: typography.sizes.base,
-  },
-  resumeModalButtonTextCancel: {
-    fontFamily: typography.fonts.uiBold,
-    color: colors.textSecondary,
-    fontSize: typography.sizes.base,
-  },
-  listContent: {
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.md,
-    paddingBottom: 120,
-  },
-  emptyHeader: { paddingHorizontal: spacing.lg, paddingTop: spacing.md },
   homeButton: {
     marginTop: spacing.lg,
     paddingHorizontal: spacing.lg,
@@ -539,7 +555,6 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     color: colors.textSecondary,
     textAlign: 'center',
   },
-  // ─── Bottom Sheet ─────────────────────────────────────────
   sheetBackground: {
     backgroundColor: colors.sheetBackground,
     borderTopLeftRadius: radius.xl,
@@ -547,14 +562,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.neutralBorder,
   },
-  sheetIndicator: {
-    backgroundColor: colors.textSecondary,
-    width: 40,
-  },
-  sheetContent: {
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.xl,
-  },
+  sheetIndicator: { backgroundColor: colors.textSecondary, width: 40 },
+  sheetContent: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xl },
   sheetTitle: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.lg,
@@ -582,9 +591,9 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     color: colors.textPrimary,
     textAlign: 'auto',
   },
-  // ─── Font Pill ────────────────────────────────────────────
   fontPillRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'center',
     gap: spacing.sm,
     paddingVertical: spacing.md,
@@ -597,16 +606,11 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     borderColor: colors.neutralBorderStrong,
     backgroundColor: colors.surface,
   },
-  fontPillActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
+  fontPillActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   fontPillText: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.sm,
     color: colors.textSecondary,
   },
-  fontPillTextActive: {
-    color: colors.onAccent,
-  },
+  fontPillTextActive: { color: colors.onAccent },
 });

@@ -21,6 +21,8 @@ import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { useStreakStore } from '@/store/useStreakStore';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useUpdates } from '@/hooks/useUpdates';
+import { ToastProvider } from '@/components/ui/Toast';
+import { handleNotificationAction } from '@/hooks/useNotifications';
 
 // ─── RTL إلزامي ───────────────────────────────────────────────
 I18nManager.forceRTL(true);
@@ -45,6 +47,15 @@ const NotificationHandler = ({ ready }: { ready: boolean }) => {
     const url = response?.notification?.request?.content?.data?.url;
     if (typeof url !== 'string' || (!session && !skipped)) return;
     if (!response || handledResponse.current === response) return;
+    // Wave 3: زرّا الإشعار (إنهاء الورد / تأجيل 30 دقيقة) يعالَجـان هنا
+    // ولا يفتحان التطبيق — النقرة العادية وحدها تنتقل عبر data.url.
+    const actionId = response.actionIdentifier;
+    if (actionId === 'MARK_DONE' || actionId === 'SNOOZE_30') {
+      handledResponse.current = response;
+      clearLastNotificationResponse();
+      void handleNotificationAction(response);
+      return;
+    }
     setPendingUrl(url);
   }, [response, router, ready, segments, session, skipped, userId]);
 
@@ -113,7 +124,7 @@ const RootLayout = () => {
       // تُكمل معالجة رابط العودة، والثانية هي وجهة رابط الاستعادة بعد
       // تثبيت الجلسة، فطردهما للرئيسية يكسر الاستعادة.
       if (inAuthGroup && pathname !== '/auth/callback' && pathname !== '/auth/reset-password') {
-        router.replace('/');
+        router.replace('/(tabs)');
       }
     }
   }, [session, skipped, loading, segments, pathname, fontsLoaded, initialized]);
@@ -161,6 +172,7 @@ const RootLayout = () => {
       <SafeAreaProvider style={{ backgroundColor: colors.background }}>
         <StatusBar style={mode === 'dark' ? 'light' : 'dark'} backgroundColor={colors.background} />
         {Platform.OS !== 'web' && <NotificationHandler ready={fontsLoaded && initialized && !loading} />}
+        <ToastProvider>
         <Stack
           screenOptions={{
             headerStyle: {
@@ -179,10 +191,9 @@ const RootLayout = () => {
           }}
         >
           <Stack.Screen
-            name="index"
+            name="(tabs)"
             options={{
-              title: 'أذكار المسلم',
-              headerTitleAlign: 'center',
+              headerShown: false,
             }}
           />
           <Stack.Screen
@@ -232,15 +243,9 @@ const RootLayout = () => {
             }}
           />
           <Stack.Screen
-            name="settings"
+            name="favorites"
             options={{
-              title: 'الإعدادات',
-            }}
-          />
-          <Stack.Screen
-            name="dashboard"
-            options={{
-              title: 'لوحة التحليلات',
+              title: 'المفضلة',
             }}
           />
           <Stack.Screen
@@ -256,6 +261,7 @@ const RootLayout = () => {
             }}
           />
         </Stack>
+        </ToastProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

@@ -21,6 +21,7 @@ interface AthkarCardProps {
   zekr: ZekrWithProgress;
   onManage?: (zekrId: string) => void;
   localFontSize?: number;
+  highlighted?: boolean;
 }
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
@@ -28,16 +29,7 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const RADIUS = 28;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
-const cleanSegmentText = (text: string) => {
-  if (!text) return '';
-  // 1. Remove (, ), [, ], and " (standard quotes)
-  let cleaned = text.replace(/[()[\]"]/g, '');
-  // 2. Replace multiple spaces with a single space, and trim edges
-  cleaned = cleaned.replace(/\s+/g, ' ').trim();
-  // 3. Remove the end-of-verse symbol ۝
-  cleaned = cleaned.replace(/۝/g, '').replace(/\u06DD/g, '');
-  return cleaned;
-};
+const cleanSegmentText = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 interface TextSegment {
   text: string;
@@ -45,71 +37,64 @@ interface TextSegment {
   isQuranic: boolean;
 }
 
+const BASMALA = 'بسم الله الرحمن الرحيم';
+const BASMALA_MARK = /[\u0640\u064B-\u0652\u0654\u0670\u06D6-\u06DC\u06DF-\u06E4\u06E7-\u06E8\u06EA-\u06ED]/;
+
 const parseZekrText = (text: string, isQuran: boolean): TextSegment[] => {
-  if (!text) return [];
-
-  const basmalaPattern = 'بسم الله الرحمن الرحيم';
-  const parts = text.split(basmalaPattern);
   const segments: TextSegment[] = [];
-
-  const checkQuranic = (line: string) => {
-    return isQuran && (/[﴿﴾١٢٣٤٥٦٧٨٩٠]/.test(line));
-  };
-
-  if (parts.length === 1) {
-    const lines = text.split('\n');
-    lines.forEach((line) => {
-      const cleaned = cleanSegmentText(line);
-      if (cleaned) {
-        segments.push({
-          text: cleaned,
-          isBasmala: false,
-          isQuranic: checkQuranic(line),
-        });
-      }
-    });
-    return segments;
-  }
-
-  parts.forEach((part, index) => {
-    if (index > 0) {
+  const append = (source: string, isBasmala: boolean) => {
+    const cleaned = cleanSegmentText(source);
+    if (cleaned) {
       segments.push({
-        text: 'بسم الله الرحمن الرحيم',
-        isBasmala: true,
-        isQuranic: true,
+        text: cleaned,
+        isBasmala,
+        isQuranic: isBasmala || (isQuran && /[﴿﴾١٢٣٤٥٦٧٨٩٠]/.test(cleaned)),
       });
     }
+  };
 
-    const lines = part.split('\n');
-    lines.forEach((line) => {
-      const cleaned = cleanSegmentText(line);
-      if (cleaned) {
-        segments.push({
-          text: cleaned,
-          isBasmala: false,
-          isQuranic: checkQuranic(line),
-        });
-      }
-    });
-  });
+  for (const rawLine of text.split('\n')) {
+    const line = cleanSegmentText(rawLine);
+    // Match on a comparison copy; offsets keep inline matches and their marks intact.
+    let plain = '';
+    const offsets: number[] = [];
+    for (let i = 0; i < line.length; i++) {
+      const char = line.charAt(i);
+      if (BASMALA_MARK.test(char)) continue;
+      offsets.push(i);
+      plain += char === 'ٱ' ? 'ا' : char;
+    }
+    offsets.push(line.length);
 
+    let cursor = 0;
+    let match = plain.indexOf(BASMALA);
+    while (match !== -1) {
+      const start = offsets[match]!;
+      const end = offsets[match + BASMALA.length]!;
+      append(line.slice(cursor, start), false);
+      append(line.slice(start, end), true);
+      cursor = end;
+      match = plain.indexOf(BASMALA, match + BASMALA.length);
+    }
+    append(line.slice(cursor), false);
+  }
   return segments;
 };
 
 export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
-  ({ zekr, onManage, localFontSize }) => {
+  ({ zekr, onManage, localFontSize, highlighted = false }) => {
     const { colors, glows, glassStyles, createStyles } = useAppTheme();
     const styles = createStyles(createScreenStyles);
-    const globalFontSize   = useSettingsStore((state) => state.athkarFontSize);
-    const athkarFontSize   = localFontSize ?? globalFontSize;
+    const globalFontSize = useSettingsStore((state) => state.athkarFontSize);
+    const athkarFontSize = localFontSize ?? globalFontSize;
     const incrementCount = useTasbeehStore((state) => state.incrementCount);
-    
     const favorites = usePreferenceStore((state) => state.favorites);
     const toggleFavorite = usePreferenceStore((state) => state.toggleFavorite);
     const isFavorited = favorites.includes(zekr.id);
 
     const targetCount = useMemo(
-      () => (zekr.count > 0 ? zekr.count : 1),
+      // عدد غير معروف: الهدف للعدّ مرة واحدة (نقرة = عدّة)، أما العرض فيُظهر «—».
+      () => (typeof zekr.count === 'number' && zekr.count > 0 ? zekr.count : 1),
       [zekr.count]
     );
 
@@ -122,7 +107,6 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
         damping: 14,
         stiffness: 120,
       });
-
       if (zekr.isCompleted) {
         ringScale.value = withSequence(
           withSpring(1.15, { damping: 10 }),
@@ -150,9 +134,7 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
 
     const handlePress = useCallback(() => {
       if (zekr.isCompleted) return;
-
       incrementCount(zekr.id, targetCount);
-
       if (zekr.currentCount + 1 >= targetCount) {
         void Haptics.notificationAsync(
           Haptics.NotificationFeedbackType.Success
@@ -162,32 +144,25 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
       }
     }, [zekr.id, zekr.currentCount, zekr.isCompleted, targetCount, incrementCount]);
 
-    const handleFavoritePress = useCallback((e: any) => {
+    const handleFavoritePress = useCallback((e: import('react-native').GestureResponderEvent) => {
       e.stopPropagation();
       toggleFavorite(zekr.id);
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     }, [toggleFavorite, zekr.id]);
 
-
     const animatedProps = useAnimatedProps(() => ({
       strokeDashoffset: CIRCUMFERENCE * (1 - progress.value),
     }));
-
     const cardAnimatedStyle = useAnimatedStyle(() => ({
       transform: [{ scale: cardScale.value }],
     }));
-
     const ringAnimatedStyle = useAnimatedStyle(() => ({
       transform: [{ scale: ringScale.value }],
     }));
 
     const progressColor = zekr.isCompleted ? colors.secondary : colors.primary;
-    const athkarLineHeight = athkarFontSize * 1.65;
     const isQuran = /[\u06DD﴿﴾]/.test(zekr.zekr);
-
-    const segments = useMemo(() => {
-      return parseZekrText(zekr.zekr, isQuran);
-    }, [zekr.zekr, isQuran]);
+    const segments = useMemo(() => parseZekrText(zekr.zekr, isQuran), [zekr.zekr, isQuran]);
 
     return (
       <AnimatedPressable
@@ -199,13 +174,27 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
         style={({ pressed }) => [
           styles.card,
           glassStyles.glassPanel,
+          highlighted && styles.highlightedCard,
           cardAnimatedStyle,
           pressed && !zekr.isCompleted && { opacity: 0.95 },
         ]}
         accessible={true}
-        accessibilityLabel={`عداد التسبيح، ${zekr.currentCount} من ${targetCount}`}
+        accessibilityLabel={`${cleanSegmentText(zekr.zekr).slice(0, 40)}، ${zekr.currentCount} من ${targetCount}`}
         accessibilityRole="button"
       >
+        {onManage && (
+          <Pressable
+            onPress={(event) => {
+              event.stopPropagation();
+              onManage(zekr.id);
+            }}
+            style={styles.menuButton}
+            accessibilityRole="button"
+            accessibilityLabel="إدارة الذكر"
+          >
+            <Ionicons name="ellipsis-horizontal" size={20} color={colors.textSecondary} />
+          </Pressable>
+        )}
         <View style={styles.textContent}>
           {segments.map((seg, idx) => {
             if (seg.isBasmala) {
@@ -219,7 +208,7 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
                       fontSize: athkarFontSize * 1.1,
                       lineHeight: athkarFontSize * 1.1 * 1.8,
                       color: colors.secondary,
-                      textAlign: 'center',
+                      textAlign: 'auto',
                       marginVertical: spacing.md,
                     },
                   ]}
@@ -243,8 +232,6 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
                       fontSize: athkarFontSize,
                       lineHeight: athkarFontSize * 1.65,
                       color: colors.textAthkar,
-                      // 'auto' = المحاذاة الطبيعية (يمين للنص العربي). لا تستخدم 'right' هنا:
-                      // مع RTL يعكسها React Native على Android فتظهر النصوص يساراً.
                       textAlign: 'auto',
                       marginVertical: spacing.xs,
                     },
@@ -282,22 +269,17 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
           })}
 
           {zekr.description.length > 0 && (
-            <Text style={styles.description}>
-              {zekr.description}
-            </Text>
+            <Text style={styles.description}>{zekr.description}</Text>
           )}
         </View>
 
         <View style={styles.footer}>
           {zekr.reference.length > 0 ? (
-            <Text style={styles.reference}>
-              {zekr.reference}
-            </Text>
+            <Text style={styles.reference}>{zekr.reference}</Text>
           ) : (
             <View style={styles.flexSpacer} />
           )}
 
-          {/* زر المفضلة في الـ footer بعيداً عن النص */}
           <Pressable
             onPress={handleFavoritePress}
             style={styles.favoriteButton}
@@ -316,7 +298,7 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
             styles.ringContainer,
             zekr.isCompleted && glows.secondary,
             zekr.isCompleted && styles.androidGlowFix,
-            ringAnimatedStyle
+            ringAnimatedStyle,
           ]}>
             <Svg width={56} height={56} viewBox="0 0 64 64" style={styles.svg}>
               <Circle
@@ -343,14 +325,16 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
             </Svg>
             <View style={styles.counterContent}>
               {zekr.isCompleted ? (
-                <Ionicons
-                  name="checkmark"
-                  size={22}
-                  color={colors.secondary}
-                />
+                <Ionicons name="checkmark" size={22} color={colors.secondary} />
               ) : (
-                <Text style={[styles.counterText, { color: progressColor }]}>
-                  {zekr.currentCount}/{targetCount}
+                <Text
+                  style={[styles.counterText, { color: progressColor }]}
+                  accessibilityLiveRegion="polite"
+                  accessibilityValue={{ min: 0, max: targetCount, now: zekr.currentCount }}
+                >
+                  {typeof zekr.count === 'number' && zekr.count > 0
+                    ? `${zekr.currentCount}/${targetCount}`
+                    : '—'}
                 </Text>
               )}
             </View>
@@ -369,6 +353,18 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     overflow: 'hidden',
     position: 'relative',
   },
+  highlightedCard: {
+    borderWidth: 2,
+    borderColor: colors.secondary,
+    backgroundColor: 'rgba(212, 175, 55, 0.12)',
+  },
+  menuButton: {
+    width: 44,
+    height: 44,
+    alignSelf: 'flex-end',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   favoriteButton: {
     padding: spacing.xs,
     marginLeft: spacing.sm,
@@ -381,8 +377,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   basmalaText: {
     writingDirection: 'rtl',
-    width: '100%',
     alignSelf: 'center',
+    maxWidth: '100%',
   },
   zekrTextPart: {
     writingDirection: 'rtl',
@@ -413,7 +409,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     paddingTop: spacing.sm,
     borderTopWidth: 1,
     borderTopColor: colors.surfaceBorder,
-    backgroundColor: colors.footerTint, // slight tint for footer
+    backgroundColor: colors.footerTint,
   },
   reference: {
     flex: 1,
@@ -450,6 +446,6 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   counterText: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.sm,
-    textAlign: 'center',
+    textAlign: 'auto',
   },
 });

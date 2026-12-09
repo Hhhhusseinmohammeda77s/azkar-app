@@ -14,15 +14,34 @@ import type { ThemeMode } from '@/constants/theme';
 
 const storage = createMMKV({ id: 'settings-storage' });
 
+type ReminderWard = 'morning' | 'evening' | 'sleep';
+type ReminderType = 'quiet' | 'alarm';
+type ReminderTypes = Partial<Record<ReminderWard, ReminderType>>;
+
+const freshNotificationSettings = {
+  ...DEFAULT_NOTIFICATION_SETTINGS,
+  sleepEnabled: false,
+};
+
 // ─── قراءة الإعدادات المحفوظة ─────────────────────────────────
 
 const loadNotificationSettings = (): NotificationSettings => {
   const saved = storage.getString('notificationSettings');
-  if (!saved) return DEFAULT_NOTIFICATION_SETTINGS;
+  if (!saved) return freshNotificationSettings;
   try {
     return JSON.parse(saved) as NotificationSettings;
   } catch {
     return DEFAULT_NOTIFICATION_SETTINGS;
+  }
+};
+
+const loadReminderTypes = (): ReminderTypes => {
+  const saved = storage.getString('reminderTypes');
+  if (!saved) return {};
+  try {
+    return JSON.parse(saved) as ReminderTypes;
+  } catch {
+    return {};
   }
 };
 
@@ -41,12 +60,14 @@ const loadThemeMode = (): ThemeMode => {
 
 interface SettingsState {
   notifications: NotificationSettings;
+  reminderTypes: ReminderTypes;
   athkarFontSize: number;
   themeMode: ThemeMode;
   updateNotificationSetting: (
     key: keyof NotificationSettings,
     value: boolean | number
   ) => void;
+  setReminderType: (ward: ReminderWard, type: ReminderType) => void;
   rescheduleAllNotifications: () => Promise<void>;
   setAthkarFontSize: (size: number) => void;
   setThemeMode: (mode: ThemeMode) => void;
@@ -58,6 +79,7 @@ interface SettingsState {
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   notifications:  loadNotificationSettings(),
+  reminderTypes:  loadReminderTypes(),
   athkarFontSize: loadFontSize(),
   themeMode:      loadThemeMode(),
 
@@ -70,11 +92,20 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ notifications: updated });
   },
 
+  setReminderType: async (ward, type) => {
+    const updated = { ...get().reminderTypes, [ward]: type };
+    storage.set('reminderTypes', JSON.stringify(updated));
+    set({ reminderTypes: updated });
+    await get().rescheduleAllNotifications();
+  },
+
   rescheduleAllNotifications: async () => {
-    await scheduleAllNotifications(get().notifications);
+    await scheduleAllNotifications(get().notifications, get().reminderTypes);
   },
 
   reconcileNotificationPermission: async () => {
+    const { morningEnabled, eveningEnabled, sleepEnabled, fridayEnabled } = get().notifications;
+    if (!morningEnabled && !eveningEnabled && !sleepEnabled && !fridayEnabled) return true;
     const granted = await hasNotificationPermission();
     if (granted) return true;
     const updated = Object.fromEntries(
@@ -102,10 +133,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   clearStore: async () => {
     storage.clearAll();
     set({
-      notifications: DEFAULT_NOTIFICATION_SETTINGS,
+      notifications: freshNotificationSettings,
+      reminderTypes: {},
       athkarFontSize: 24,
       themeMode: 'dark',
     });
-    await scheduleAllNotifications(DEFAULT_NOTIFICATION_SETTINGS);
+    await get().rescheduleAllNotifications();
   },
 }));

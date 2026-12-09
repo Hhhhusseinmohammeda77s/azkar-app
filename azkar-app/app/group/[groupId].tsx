@@ -10,6 +10,7 @@ import { spacing, typography, radius, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { getGroupById } from '@/constants/groups';
 import { CategoryCard } from '@/components/ui/CategoryCard';
+import { pluralize } from '@/utils/pluralize';
 import type { GroupId } from '@/constants/groups';
 
 const GroupScreen = () => {
@@ -67,7 +68,12 @@ const GroupScreen = () => {
       {/* عدد الفئات */}
       <View style={styles.headerInfo}>
         <Text style={styles.categoryCount}>
-          {group.categories.length} فئة
+          {pluralize(group.categories.length, {
+            one: 'فئة',
+            two: 'فئتان',
+            few: 'فئات',
+            many: 'فئة',
+          })}
         </Text>
       </View>
 
