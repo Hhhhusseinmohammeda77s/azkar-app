@@ -5,6 +5,7 @@
 import athkarData from '@/data/azkar_obj.json';
 import type { Zekr } from '@/types/athkar';
 import { getAllCategories } from '@/utils/athkarHelpers';
+import { getCurrentMoment } from '@/utils/moments';
 import type { CustomZekrState } from '@/store/useCustomZekrStore';
 
 // ─── نتيجة بحث في نص ذكر ───────────────────────────────────────
@@ -79,19 +80,14 @@ export const searchZekrText = (
 };
 
 // ─── اللحظة والورد المستحق ────────────────────────────────────
-// تبقى هذه الدوال المحلية هنا حتى دمج محرك اللحظات من المسار B.
-// النوافذ هي النوافذ المتفق عليها: صباح 04–11، نهار 11–15:30،
-// مساء 15:30–21، نوم 21–04. لا يتغير ترتيب المجموعات لعرضها.
+// FINDING-03 fix: اللحظة تُحسب من محرك اللحظات الوحيد (utils/moments.ts)
+// فيتبع نوافذ المستخدم المعدَّلة من الإعدادات؛ التسميات والفئات هنا
+// خرائط ثابتة لا نوافذ، فلا تتأثر. لا يتغير ترتيب المجموعات لعرضها.
 
 export type SearchMoment = 'morning' | 'day' | 'evening' | 'night';
 
-export const getSearchMoment = (date = new Date()): SearchMoment => {
-  const minutes = date.getHours() * 60 + date.getMinutes();
-  if (minutes >= 240 && minutes < 660) return 'morning';
-  if (minutes >= 660 && minutes < 930) return 'day';
-  if (minutes >= 930 && minutes < 1260) return 'evening';
-  return 'night';
-};
+export const getSearchMoment = (date = new Date()): SearchMoment =>
+  getCurrentMoment(date);
 
 export const getMomentLabel = (moment: SearchMoment): string => {
   switch (moment) {

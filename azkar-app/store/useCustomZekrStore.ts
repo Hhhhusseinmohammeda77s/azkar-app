@@ -28,8 +28,8 @@ export interface CustomZekrState {
   localFontOverrides: Record<string, number>;
 
   // Wave 3 (Toast undo): آخر ذكر محذوف مع عدّ اليوم — في الذاكرة فقط،
-  // لأن نافذة التراجع 5 ثوانٍ.
-  lastDeleted: { id: string; zekr: Zekr | null; progress: number } | null;
+  // لأن نافذة التراجع 5 ثوانٍ. FINDING-05: تلتقط أيضًا المفضلة وموضع الترتيب.
+  lastDeleted: { id: string; zekr: Zekr | null; progress: number; wasFavorite: boolean; orderCategory: string | null; orderIndex: number } | null;
 
   // Actions
   addCustomZekr: (category: string, zekr: Omit<Zekr, 'category'>) => void;
@@ -95,11 +95,20 @@ export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
     const localFontOverrides = { ...get().localFontOverrides };
     delete localFontOverrides[id];
     save('localFontOverrides', localFontOverrides);
+    // Wave 3 (undo) + FINDING-05: التقط المفضلة وموضع الترتيب قبل الحذف.
+    const pref = usePreferenceStore.getState();
+    const wasFavorite = pref.favorites.includes(id);
+    let orderCategory: string | null = null;
+    let orderIndex = -1;
+    for (const [category, order] of Object.entries(pref.customOrders)) {
+      const idx = order.indexOf(id);
+      if (idx !== -1) { orderCategory = category; orderIndex = idx; break; }
+    }
     removeReferencesForIds([id]);
     // Wave 3 (undo): التقط السجل وعدّ اليوم قبل الحذف، ليعيدهما التراجع.
     const progress = useTasbeehStore.getState().getProgress(id);
     const zekr = id.startsWith('custom-') ? get().customAthkar[id] ?? null : null;
-    const lastDeleted = { id, zekr, progress };
+    const lastDeleted = { id, zekr, progress, wasFavorite, orderCategory, orderIndex };
     removeProgressForIds([id]);
 
     if (id.startsWith('custom-')) {
@@ -132,6 +141,8 @@ export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
         set({ deletedAthkar: updated, lastDeleted: null });
       }
       useTasbeehStore.getState().restoreProgress(id, snapshot.progress);
+      // FINDING-05: أعد المفضلة وموضع الترتيب أيضًا.
+      usePreferenceStore.getState().restoreReferences(id, snapshot.wasFavorite, snapshot.orderCategory, snapshot.orderIndex);
       return;
     }
     // احتياطي: إلغاء إخفاء ذكر أصلي حُذف قبل وجود اللقطة.

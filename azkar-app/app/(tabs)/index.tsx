@@ -151,8 +151,8 @@ export default function NowScreen() {
   }, [router, wardProgress]);
 
   const browseLibrary = useCallback(() => {
-    // Stream A adds the library tab in wave 2; retain the existing route until then.
-    router.push('/group/daily');
+    // FINDING-01 fix: the Library tab exists since Wave 2 — go to it, not /group/daily.
+    router.push('/(tabs)/library');
   }, [router]);
 
   const confirmRestart = useCallback(() => {
@@ -535,7 +535,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: typography.sizes.sm,
     lineHeight: typography.sizes.sm * typography.lineHeights.ui,
     color: colors.textSecondary,
-    textAlign: 'right',
+    // FINDING-02 fix: 'right' renders as physical left on Android under forceRTL.
+    textAlign: 'auto',
     writingDirection: 'rtl',
   },
   primaryButton: {

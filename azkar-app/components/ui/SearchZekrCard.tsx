@@ -69,7 +69,15 @@ export const SearchZekrCard: React.FC<SearchZekrCardProps> = React.memo(
             <View style={styles.contextContainer}>
               <Text style={styles.categoryText}>{result.category}</Text>
               <Text style={[styles.momentText, isDue && styles.momentTextDue]}>
-                {isDue ? '🕐 ' : ''}{momentLabel}
+                {isDue && (
+                  <Ionicons
+                    name="time-outline"
+                    size={12}
+                    color={colors.primary}
+                  />
+                )}
+                {isDue ? ' ' : ''}
+                {momentLabel}
               </Text>
             </View>
             <Text style={styles.countText}>• {countLabel}</Text>

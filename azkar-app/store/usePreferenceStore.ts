@@ -20,6 +20,8 @@ interface PreferenceState {
   clearStore: () => void;
   hydrateForOwner: () => void;
   removeReferencesForIds: (ids: string[]) => void;
+  // Wave 3 (Toast undo): أعد مرجعيات ذكر محذوف — المفضلة وموضعه في الترتيب.
+  restoreReferences: (id: string, wasFavorite: boolean, orderCategory: string | null, orderIndex: number) => void;
 }
 
 export const usePreferenceStore = create<PreferenceState>((set, get) => ({
@@ -105,6 +107,24 @@ export const usePreferenceStore = create<PreferenceState>((set, get) => ({
         order.filter((id) => !idsToRemove.has(id)),
       ])
     );
+    saveOwnedValue(storage, 'favorites', favorites);
+    saveOwnedValue(storage, 'customOrders', customOrders);
+    set({ favorites, customOrders });
+  },
+
+  restoreReferences: (id, wasFavorite, orderCategory, orderIndex) => {
+    const favorites = !wasFavorite || get().favorites.includes(id)
+      ? get().favorites
+      : [...get().favorites, id];
+    const customOrders = { ...get().customOrders };
+    if (orderCategory !== null) {
+      const order = [...(customOrders[orderCategory] ?? [])];
+      if (!order.includes(id)) {
+        const index = Math.max(0, Math.min(orderIndex, order.length));
+        order.splice(index, 0, id);
+        customOrders[orderCategory] = order;
+      }
+    }
     saveOwnedValue(storage, 'favorites', favorites);
     saveOwnedValue(storage, 'customOrders', customOrders);
     set({ favorites, customOrders });
