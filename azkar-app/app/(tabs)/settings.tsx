@@ -14,13 +14,17 @@ import { useCustomZekrStore } from '@/store/useCustomZekrStore';
 import { usePreferenceStore } from '@/store/usePreferenceStore';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { useStreakStore } from '@/store/useStreakStore';
-import { requestNotificationPermission, cancelAllNotifications, getHabitSuggestion } from '@/hooks/useNotifications';
+import { requestNotificationPermission, clearNotificationIgnoreState, getHabitSuggestion } from '@/hooks/useNotifications';
 import type { NotificationSettings, Zekr } from '@/types/athkar';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useUpdates } from '@/hooks/useUpdates';
 import UpdateCheckRow from '@/components/ui/UpdateCheckRow';
+import { useToast } from '@/components/ui/Toast';
+import { createMMKV } from 'react-native-mmkv';
+import { getOwnedStorageKey } from '@/utils/localOwnerStorage';
+import { SEARCH_HISTORY_KEY } from '@/app/search';
 import { pluralize } from '@/utils/pluralize';
-import { getMomentLabel, getMomentWindows, setMomentWindows, type Moment } from '@/utils/moments';
+import { DEFAULT_MOMENT_WINDOWS, getMomentLabel, getMomentWindows, setMomentWindows, setNightModeOverride, type Moment } from '@/utils/moments';
 
 type Windows = ReturnType<typeof getMomentWindows>;
 type TimeMethod = 'clock' | 'habit' | 'prayer';
@@ -111,6 +115,8 @@ const TimePickerInput: React.FC<TimePickerInputProps> = React.memo(
           placeholderTextColor={colors.textSecondary}
           textAlign="center"
           maxLength={5}
+          accessibilityLabel="الوقت بنظام 12 ساعة"
+          accessibilityHint="أدخل الوقت بصيغة ساعتين ثم دقيقتين، مثل 05:30"
         />
         <Pressable
           style={[
@@ -120,6 +126,9 @@ const TimePickerInput: React.FC<TimePickerInputProps> = React.memo(
           ]}
           onPress={toggleAmPm}
           disabled={!enabled}
+          accessibilityRole="button"
+          accessibilityLabel={isPm ? 'تغيير الوقت من مساءً إلى صباحًا' : 'تغيير الوقت من صباحًا إلى مساءً'}
+          accessibilityState={{ disabled: !enabled }}
         >
           <Text style={styles.ampmText}>{isPm ? 'م' : 'ص'}</Text>
         </Pressable>
@@ -135,7 +144,7 @@ const ChoicePill = ({ label, selected = false, disabled = false, onPress }: {
   const { createStyles } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected, disabled }} disabled={disabled}
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected, disabled }} disabled={disabled}
       onPress={onPress} style={[styles.choicePill, selected && styles.selectedPill, disabled && styles.disabledPill]}>
       <Text style={[styles.choiceText, selected && styles.selectedText]}>{label}</Text>
     </Pressable>
@@ -147,6 +156,7 @@ const MomentWindowEditor = () => {
   const styles = createStyles(createScreenStyles);
   const [windows, setWindows] = useState<Windows>(readWindows);
   const [retryKey, setRetryKey] = useState(0);
+  const { showToast } = useToast();
 
   function changeBound(moment: Moment, bound: 0 | 1, hour: number, minute: number) {
     const previous = windows;
@@ -155,10 +165,15 @@ const MomentWindowEditor = () => {
     try {
       setMomentWindows({ [moment]: pair });
       setWindows({ ...previous, [moment]: pair });
-    } catch {
+    } catch (error) {
       setWindows(previous);
       // Reset the picker draft even when its numeric props have not changed.
       setRetryKey(key => key + 1);
+      // K4: the revert used to be silent — tell the user why the time was refused.
+      showToast({
+        message: error instanceof Error ? error.message : 'تعذر حفظ هذا الوقت.',
+        variant: 'error',
+      });
     }
   }
 
@@ -215,9 +230,7 @@ const NotificationRow: React.FC<NotificationRowProps> = React.memo(
         const granted = await requestNotificationPermission();
         if (!granted) {
           updateSetting(enabledKey, false);
-          await cancelAllNotifications();
           Alert.alert('تنبيه', 'يرجى تفعيل صلاحية الإشعارات من إعدادات الجهاز');
-          updateSetting(enabledKey, false);
           return;
         }
       }
@@ -233,7 +246,7 @@ const NotificationRow: React.FC<NotificationRowProps> = React.memo(
     return (
       <View style={[styles.notificationRow, glassStyles.glassPanel]}>
         <View style={styles.rowTitleContainer}>
-          <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={22} color={colors.primary} />
+          <Ionicons accessible={false} name={icon as keyof typeof Ionicons.glyphMap} size={22} color={colors.primary} />
           <Text style={styles.rowTitle}>{title}</Text>
         </View>
         <View style={styles.rowControls}>
@@ -263,18 +276,18 @@ NotificationRow.displayName = 'NotificationRow';
 
 // ─── زر الخط المتحرك ─────────────────────────────────────────
 const FontPill = ({ size, currentSize, onPress }: { size: number, currentSize: number, onPress: () => void }) => {
-  const { colors, glows, createStyles } = useAppTheme();
+  const { colors, glows, createStyles, reduceMotion } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const isActive = currentSize === size;
   const progress = useSharedValue(isActive ? 1 : 0);
 
   useEffect(() => {
-    progress.value = withTiming(isActive ? 1 : 0, { duration: 250 });
-  }, [isActive, progress]);
+    progress.value = reduceMotion ? (isActive ? 1 : 0) : withTiming(isActive ? 1 : 0, { duration: 250 });
+  }, [isActive, progress, reduceMotion]);
 
   const animatedStyle = useAnimatedStyle(() => {
     const backgroundColor = interpolateColor(progress.value, [0, 1], [colors.surface, colors.primary]);
-    const borderColor = interpolateColor(progress.value, [0, 1], [colors.surfaceBorder, colors.primary]);
+    const borderColor = interpolateColor(progress.value, [0, 1], [colors.textSecondary, colors.primary]);
     return { backgroundColor, borderColor };
   });
 
@@ -284,7 +297,7 @@ const FontPill = ({ size, currentSize, onPress }: { size: number, currentSize: n
   });
 
   return (
-    <Pressable style={styles.fontPillWrapper} onPress={onPress}>
+    <Pressable style={styles.fontPillWrapper} onPress={onPress} accessibilityRole="button" accessibilityLabel={`حجم خط الأذكار ${size}`} accessibilityState={{ selected: isActive }}>
       <Animated.View style={[styles.fontPill, animatedStyle, isActive && glows.primary, isActive && styles.androidGlowFix]}>
         <Animated.Text style={[styles.fontPillText, textAnimatedStyle]}>{size}</Animated.Text>
       </Animated.View>
@@ -293,13 +306,13 @@ const FontPill = ({ size, currentSize, onPress }: { size: number, currentSize: n
 };
 
 const AlignmentPill = ({ title, isActive, onPress }: { title: string; isActive: boolean; onPress: () => void }) => {
-  const { colors, glows, createStyles } = useAppTheme();
+  const { colors, glows, createStyles, reduceMotion } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const progress = useSharedValue(isActive ? 1 : 0);
 
   useEffect(() => {
-    progress.value = withTiming(isActive ? 1 : 0, { duration: 250 });
-  }, [isActive, progress]);
+    progress.value = reduceMotion ? (isActive ? 1 : 0) : withTiming(isActive ? 1 : 0, { duration: 250 });
+  }, [isActive, progress, reduceMotion]);
 
   const animatedStyle = useAnimatedStyle(() => {
     const backgroundColor = interpolateColor(progress.value, [0, 1], [colors.surface, colors.primary]);
@@ -313,7 +326,7 @@ const AlignmentPill = ({ title, isActive, onPress }: { title: string; isActive: 
   });
 
   return (
-    <Pressable style={styles.fontPillWrapper} onPress={onPress}>
+    <Pressable style={styles.fontPillWrapper} onPress={onPress} accessibilityRole="button" accessibilityLabel={`المظهر ${title}`} accessibilityState={{ selected: isActive }}>
       <Animated.View style={[styles.fontPill, animatedStyle, isActive && glows.primary, isActive && styles.androidGlowFix]}>
         <Animated.Text style={[styles.fontPillText, textAnimatedStyle, styles.alignmentText]}>{title}</Animated.Text>
       </Animated.View>
@@ -386,7 +399,7 @@ const BackupCard = () => {
     <View style={[glassStyles.glassPanel, styles.backupCard]}>
       <Text style={styles.windowLabel}>نسخة احتياطية</Text>
       <ChoicePill label="تصدير نسخة احتياطية" onPress={exportBackup} />
-      <TextInput multiline style={styles.importInput} value={paste} onChangeText={text => { setPaste(text); setStatus(null); }}
+      <TextInput multiline style={styles.importInput} accessibilityLabel="نص النسخة الاحتياطية للاستيراد" value={paste} onChangeText={text => { setPaste(text); setStatus(null); }}
         placeholder="الصق نص النسخة الاحتياطية هنا…" placeholderTextColor={colors.textSecondary} autoCapitalize="none" autoCorrect={false} />
       <ChoicePill label="استيراد" onPress={importBackup} />
       {status && <Text accessibilityLiveRegion="polite" style={[styles.statusText, status !== 'success' && styles.errorText]}>
@@ -464,6 +477,17 @@ const SettingsScreen = () => {
       usePreferenceStore.getState().clearStore();
       useTasbeehStore.getState().clearStore();
       useStreakStore.getState().clearStore();
+      // BH2-08: residues the store clearStore() calls leave behind — a ward
+      // paused by the ignore gradient would keep suppressing the fresh
+      // default reminders, and the old search history / banner dismissal /
+      // custom moment windows would survive a "reset everything".
+      clearNotificationIgnoreState();
+      setMomentWindows(DEFAULT_MOMENT_WINDOWS);
+      setNightModeOverride(null);
+      const searchHistoryStorage = createMMKV({ id: 'search-history-storage' });
+      searchHistoryStorage.remove(getOwnedStorageKey(SEARCH_HISTORY_KEY));
+      searchHistoryStorage.remove(SEARCH_HISTORY_KEY);
+      createMMKV({ id: 'banner-storage' }).remove('bannerDismissed');
     };
 
     if (Platform.OS === 'web') {
@@ -490,7 +514,7 @@ const SettingsScreen = () => {
           <View style={[glassStyles.glassPanel, styles.accountCard]}>
             <View style={styles.accountHeader}>
               <View style={styles.avatarCircle}>
-                <Ionicons name="person" size={24} color={colors.primary} />
+                <Ionicons accessible={false} name="person" size={24} color={colors.primary} />
               </View>
               <View style={styles.accountInfo}>
                 <Text style={styles.usernameText}>{user.user_metadata?.username || 'مستخدم الأذكار'}</Text>
@@ -499,7 +523,7 @@ const SettingsScreen = () => {
             </View>
             <View style={styles.badgeRow}>
               <View style={[styles.badge, styles.badgeBorder]}>
-                <Ionicons
+                <Ionicons accessible={false}
                   name={syncStatus === 'synced' ? 'cloud-done-outline' : syncStatus === 'syncing' ? 'sync-outline' : 'cloud-offline-outline'}
                   size={14} color={syncStatus === 'offline' ? colors.secondary : colors.primary} style={styles.badgeIcon} />
                 <Text style={[styles.badgeText, syncStatus === 'offline' && styles.offlineText]}>
@@ -507,7 +531,7 @@ const SettingsScreen = () => {
                 </Text>
               </View>
               {syncError && (
-                <Pressable onPress={retrySync} accessibilityRole="button">
+              <Pressable style={styles.syncRetryButton} onPress={retrySync} accessibilityRole="button" accessibilityLabel={`إعادة محاولة المزامنة: ${syncError}`}>
                   <Text style={styles.syncRetryText}>{syncError} اضغط لإعادة المحاولة.</Text>
                 </Pressable>
               )}
@@ -516,7 +540,7 @@ const SettingsScreen = () => {
               onPress={handleLogout} disabled={authLoading}>
               {authLoading ? <ActivityIndicator size="small" color={colors.danger} /> : (
                 <>
-                  <Ionicons name="log-out-outline" size={18} color={colors.danger} style={styles.accountButtonIcon} />
+                  <Ionicons accessible={false} name="log-out-outline" size={18} color={colors.danger} style={styles.accountButtonIcon} />
                   <Text style={styles.logoutButtonText}>تسجيل الخروج</Text>
                 </>
               )}
@@ -526,7 +550,7 @@ const SettingsScreen = () => {
           <View style={[glassStyles.glassPanel, styles.guestCard]}>
             <View style={styles.accountHeader}>
               <View style={[styles.avatarCircle, styles.guestAvatar]}>
-                <Ionicons name="cloud-offline-outline" size={24} color={colors.secondary} />
+                <Ionicons accessible={false} name="cloud-offline-outline" size={24} color={colors.secondary} />
               </View>
               <View style={styles.accountInfo}>
                 <Text style={styles.usernameText}>حساب زائر (غير مسجل)</Text>
@@ -535,7 +559,7 @@ const SettingsScreen = () => {
             </View>
             <Pressable style={({ pressed }) => [styles.loginLinkButton, pressed && styles.pressed, glows.primary, styles.androidGlowFix]}
               onPress={resetSkip}>
-              <Ionicons name="person-add-outline" size={18} color={colors.background} style={styles.accountButtonIcon} />
+              <Ionicons accessible={false} name="person-add-outline" size={18} color={colors.background} style={styles.accountButtonIcon} />
               <Text style={styles.loginLinkButtonText}>إنشاء حساب أو تسجيل دخول</Text>
             </Pressable>
           </View>
@@ -587,13 +611,13 @@ const SettingsScreen = () => {
         {deletedCount > 0 && (
           <View style={[glassStyles.glassPanel, styles.restoreSection]}>
             <View style={styles.restoreHeader}>
-              <Ionicons name="trash-outline" size={18} color={colors.dangerText} style={styles.actionIcon} />
+              <Ionicons accessible={false} name="trash-outline" size={18} color={colors.dangerText} style={styles.actionIcon} />
               <Text style={styles.restoreSectionTitle}>إدارة الأذكار المحذوفة</Text>
             </View>
             <Text style={styles.restoreCountText}>{`يوجد ${deletedLabel}`}</Text>
             <Pressable style={({ pressed }) => [styles.restoreButton, pressed && styles.pressed]} onPress={handleRestoreAll}
               accessible={true} accessibilityLabel="استعادة جميع الأذكار المحذوفة" accessibilityRole="button">
-              <Ionicons name="refresh-outline" size={18} color={colors.background} style={styles.actionIcon} />
+              <Ionicons accessible={false} name="refresh-outline" size={18} color={colors.background} style={styles.actionIcon} />
               <Text style={styles.restoreButtonText}>استعادة جميع الأذكار</Text>
             </Pressable>
           </View>
@@ -604,7 +628,7 @@ const SettingsScreen = () => {
         <Text style={styles.cardLabel}>إعادة ضبط التطبيق</Text>
         <View style={[glassStyles.glassPanel, styles.resetSection]}>
           <View style={styles.restoreHeader}>
-            <Ionicons name="warning-outline" size={18} color={colors.danger} style={styles.actionIcon} />
+            <Ionicons accessible={false} name="warning-outline" size={18} color={colors.danger} style={styles.actionIcon} />
             <Text style={styles.resetSectionTitle}>تهيئة التطبيق بالكامل</Text>
           </View>
           <Text style={styles.restoreCountText}>
@@ -612,7 +636,7 @@ const SettingsScreen = () => {
           </Text>
           <Pressable style={({ pressed }) => [styles.resetButton, pressed && styles.pressed]} onPress={handleGlobalReset}
             accessible={true} accessibilityLabel="تهيئة التطبيق بالكامل" accessibilityRole="button">
-            <Ionicons name="trash-bin-outline" size={18} color={colors.white} style={styles.actionIcon} />
+            <Ionicons accessible={false} name="trash-bin-outline" size={18} color={colors.white} style={styles.actionIcon} />
             <Text style={styles.resetButtonText}>إعادة تعيين كافة البيانات</Text>
           </Pressable>
         </View>
@@ -643,9 +667,9 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   windowLabel: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, textAlign: 'auto' },
   windowBound: { gap: spacing.xs },
   methodRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: spacing.sm, marginVertical: spacing.md },
-  typeRow: { width: '100%', flexDirection: 'row-reverse', gap: spacing.xs },
-  choicePill: { borderWidth: 1, borderColor: colors.surfaceBorder, backgroundColor: colors.surface, borderRadius: radius.full,
-    alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
+  typeRow: { width: '100%', flexDirection: 'row-reverse', gap: spacing.sm },
+  choicePill: { borderWidth: 1, borderColor: colors.textSecondary, backgroundColor: colors.surface, borderRadius: radius.full,
+    alignItems: 'center', justifyContent: 'center', minHeight: 48, minWidth: 48, paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
   selectedPill: { borderColor: colors.primary, backgroundColor: colors.primary },
   disabledPill: { opacity: 0.5 },
   choiceText: { color: colors.textPrimary, fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm },
@@ -669,21 +693,22 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   timeInput: {
     fontFamily: typography.fonts.ui, fontSize: typography.sizes.base,
     color: colors.textPrimary, backgroundColor: colors.surfaceHighlight,
+    borderWidth: 1, borderColor: colors.textSecondary,
     borderRadius: radius.sm, paddingVertical: spacing.xs, paddingHorizontal: spacing.sm,
-    textAlign: 'center', minWidth: 60, height: 36,
+    textAlign: 'center', minWidth: 60, minHeight: 48,
   },
   timeInputDisabled: { opacity: 0.4 },
   ampmButton: { justifyContent: 'center', alignItems: 'center', borderRadius: radius.sm, paddingHorizontal: spacing.sm,
-    minWidth: 36, height: 36, backgroundColor: colors.surfaceHighlight, borderWidth: 1, borderColor: colors.surfaceBorder },
-  ampmButtonAm: { borderColor: colors.primaryBorder },
-  ampmButtonPm: { borderColor: colors.secondaryBorder },
+    minWidth: 48, minHeight: 48, backgroundColor: colors.surfaceHighlight, borderWidth: 1, borderColor: colors.textSecondary },
+  ampmButtonAm: { borderColor: colors.textSecondary },
+  ampmButtonPm: { borderColor: colors.textSecondary },
   ampmButtonDisabled: { opacity: 0.4 },
   ampmText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.textPrimary },
   fontSizeRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', justifyContent: 'center', gap: spacing.sm },
   alignmentRow: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: spacing.md, marginBottom: spacing.md },
   alignmentText: { fontSize: typography.sizes.sm },
-  fontPillWrapper: { flex: 1, minWidth: 40 },
-  fontPill: { height: 36, borderRadius: 18, borderWidth: 1, justifyContent: 'center', alignItems: 'center', width: '100%' },
+  fontPillWrapper: { flex: 1, minWidth: 48, minHeight: 48 },
+  fontPill: { minHeight: 48, borderRadius: radius.full, borderWidth: 1, borderColor: colors.textSecondary, justifyContent: 'center', alignItems: 'center', width: '100%' },
   fontPillText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base },
   androidGlowFix: { borderWidth: 1.5, borderColor: colors.primary },
   previewCard: { padding: spacing.lg, borderLeftWidth: 3, borderLeftColor: colors.primary },
@@ -698,15 +723,15 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   restoreCountText: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary,
     textAlign: 'auto', marginBottom: spacing.md },
   restoreButton: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary,
-    borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
+    minHeight: 48, minWidth: 48, borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
   restoreButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.background, textAlign: 'auto' },
   sliderContainer: { padding: spacing.md, marginBottom: spacing.md, alignItems: 'center' },
-  slider: { width: '100%', height: 40 },
+  slider: { width: '100%', height: 48 },
   sliderLabel: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary, marginBottom: spacing.sm },
   resetSection: { marginTop: spacing.xl, padding: spacing.md, borderColor: colors.dangerSoftBorder },
   resetSectionTitle: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.danger, textAlign: 'auto' },
   resetButton: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', backgroundColor: colors.danger,
-    borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
+    minHeight: 48, minWidth: 48, borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
   resetButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.white, textAlign: 'auto' },
   accountCard: { padding: spacing.md, marginBottom: spacing.md },
   guestCard: { padding: spacing.md, marginBottom: spacing.md, borderColor: colors.secondarySoftBorder },
@@ -717,7 +742,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   usernameText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, textAlign: 'right', width: '100%' },
   emailText: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary, textAlign: 'right', width: '100%', marginTop: 2 },
   guestWarningText: { fontFamily: typography.fonts.ui, fontSize: 12, color: colors.textSecondary, textAlign: 'auto', width: '100%', marginTop: 4, lineHeight: 16 },
-  badgeRow: { flexDirection: 'row-reverse', marginTop: spacing.sm },
+  badgeRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm },
   badge: { flexDirection: 'row-reverse', alignItems: 'center', borderWidth: 1, borderRadius: radius.full, paddingVertical: 2, paddingHorizontal: spacing.sm },
   badgeBorder: { borderColor: colors.primarySoftBorder },
   badgeIcon: { marginLeft: 4 },
@@ -725,7 +750,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   actionIcon: { marginLeft: spacing.sm },
   badgeText: { fontFamily: typography.fonts.ui, fontSize: 10, color: colors.primary },
   offlineText: { color: colors.secondary },
-  syncRetryText: { fontFamily: typography.fonts.ui, fontSize: 12, color: colors.dangerText, textAlign: 'auto' },
+  syncRetryButton: { minHeight: 48, minWidth: 48, justifyContent: 'center', flexShrink: 1 },
+  syncRetryText: { fontFamily: typography.fonts.ui, fontSize: 12, lineHeight: 18, color: colors.dangerText, textAlign: 'auto' },
   logoutButton: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.dangerBorder,
     borderRadius: radius.md, paddingVertical: spacing.sm, marginTop: spacing.md, backgroundColor: colors.dangerSurface },
   pressed: { opacity: 0.85 },
@@ -733,6 +759,6 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   loading: { opacity: 0.6 },
   logoutButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.danger },
   loginLinkButton: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary,
-    borderRadius: radius.md, paddingVertical: spacing.sm, marginTop: spacing.md },
+    minHeight: 48, minWidth: 48, borderRadius: radius.md, paddingVertical: spacing.sm, marginTop: spacing.md },
   loginLinkButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.background },
 });

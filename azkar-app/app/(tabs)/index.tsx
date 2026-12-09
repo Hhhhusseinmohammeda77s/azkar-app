@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NotificationBanner } from '@/components/ui/NotificationBanner';
 import { radius, spacing, typography, type Colors } from '@/constants/theme';
@@ -85,6 +86,13 @@ export default function NowScreen() {
   const notifications = useSettingsStore((state) => state.notifications);
   const completionHistory = useStreakStore((state) => state.completionHistory);
   const [showHint, setShowHint] = useState(true);
+
+  // BH2-14: reset the daily counters if the app stayed open across midnight;
+  // without this the Now screen keeps showing yesterday's completion.
+  const checkAndResetIfNewDay = useTasbeehStore((s) => s.checkAndResetIfNewDay);
+  useFocusEffect(useCallback(() => {
+    checkAndResetIfNewDay();
+  }, [checkAndResetIfNewDay]));
 
   const storeSnapshot = useMemo(
     () => ({ customAthkar, editedAthkar, deletedAthkar }),
@@ -187,7 +195,7 @@ export default function NowScreen() {
             <Text style={styles.momentSubtitle}>{getMomentLabel(moment)} · حسب الساعة</Text>
           </View>
           <View style={styles.clockGroup}>
-            <Ionicons name="time-outline" size={20} color={colors.secondary} />
+            <Ionicons accessible={false} name="time-outline" size={20} color={colors.secondary} />
             <Text style={styles.clock} accessibilityLabel={`الساعة ${clockTime(now)}`}>
               {clockTime(now)}
             </Text>
@@ -201,7 +209,7 @@ export default function NowScreen() {
             accessibilityRole="button"
             accessibilityLabel="البحث"
           >
-            <Ionicons name="search-outline" size={23} color={colors.textPrimary} />
+            <Ionicons accessible={false} name="search-outline" size={23} color={colors.textPrimary} />
           </Pressable>
           <Pressable
             onPress={() => router.push('/favorites')}
@@ -209,13 +217,13 @@ export default function NowScreen() {
             accessibilityRole="button"
             accessibilityLabel="المفضلة"
           >
-            <Ionicons name="star-outline" size={23} color={colors.secondary} />
+            <Ionicons accessible={false} name="star-outline" size={23} color={colors.secondary} />
           </Pressable>
         </View>
 
         {showHint && !hasAnyCompletion && (
           <View style={styles.hint} accessibilityRole="text">
-            <Ionicons name="information-circle-outline" size={20} color={colors.primary} />
+            <Ionicons accessible={false} name="information-circle-outline" size={20} color={colors.primary} />
             <Text style={styles.hintText}>
               {currentWard
                 ? `ابدأ ${currentWard.title}، ثم انقر أي بطاقة للعدّ.`
@@ -230,7 +238,7 @@ export default function NowScreen() {
             disabled={currentList.length === 0}
             style={({ pressed }) => [styles.hero, pressed && styles.pressed]}
             accessibilityRole="button"
-            accessibilityLabel={`فتح ${currentWard.title}`}
+            accessibilityLabel={`فتح ${currentWard.title}: ${completedCount} من ${currentList.length} مكتمل`}
           >
             <View style={styles.heroHeading}>
               <View style={styles.heroTitleGroup}>
@@ -238,7 +246,7 @@ export default function NowScreen() {
                 <Text style={styles.heroTitle}>{currentWard.title}</Text>
               </View>
               {currentDone && (
-                <Ionicons name="checkmark-circle" size={30} color={colors.primary} />
+                <Ionicons accessible={false} name="checkmark-circle" size={30} color={colors.primary} />
               )}
             </View>
             <Text style={styles.heroMeta}>{zekrCount(currentList.length)}</Text>
@@ -268,7 +276,7 @@ export default function NowScreen() {
               <Text style={styles.primaryButtonText}>
                 {currentDone ? 'راجع الورد' : 'ابدأ الورد'}
               </Text>
-              <Ionicons name="arrow-back" size={21} color={colors.onAccent} />
+              <Ionicons accessible={false} name="arrow-back" size={21} color={colors.onAccent} />
             </Pressable>
             {completedCount > 0 && !currentDone && (
               <View style={styles.resumeGroup}>
@@ -310,7 +318,7 @@ export default function NowScreen() {
               accessibilityLabel="تصفح المكتبة"
             >
               <Text style={styles.primaryButtonText}>تصفح المكتبة</Text>
-              <Ionicons name="library-outline" size={21} color={colors.onAccent} />
+              <Ionicons accessible={false} name="library-outline" size={21} color={colors.onAccent} />
             </Pressable>
           </View>
         )}
@@ -324,14 +332,14 @@ export default function NowScreen() {
             accessibilityState={{ checked: quietNight }}
             accessibilityHint="يخفض سطوع الأسطح أكثر أثناء نافذة النوم"
           >
-            <Ionicons name="moon-outline" size={23} color={colors.secondary} />
+            <Ionicons accessible={false} name="moon-outline" size={23} color={colors.secondary} />
             <View style={styles.quietTextGroup}>
               <Text style={styles.quietTitle}>وضع ليلي هادئ</Text>
               <Text style={styles.quietSubtitle}>
                 {quietNight ? 'مفعّل · سطوع أقل' : 'إيقاف الحركة تلقائي · اضغط لسطوع أقل'}
               </Text>
             </View>
-            <Ionicons
+            <Ionicons accessible={false}
               name={quietNight ? 'toggle' : 'toggle-outline'}
               size={30}
               color={quietNight ? colors.primary : colors.textSecondary}
@@ -342,7 +350,7 @@ export default function NowScreen() {
         <View style={styles.nextCard}>
           <View style={styles.nextHeading}>
             <Text style={styles.sectionTitle}>بعد ذلك</Text>
-            <Ionicons name="arrow-back-circle-outline" size={22} color={colors.primary} />
+            <Ionicons accessible={false} name="arrow-back-circle-outline" size={22} color={colors.primary} />
           </View>
           <Text style={styles.nextTitle}>{nextWard.title}</Text>
           <Text style={styles.nextMeta}>
@@ -355,7 +363,7 @@ export default function NowScreen() {
             accessibilityLabel={`فتح ${nextWard.title} الآن`}
           >
             <Text style={styles.nextOpenText}>فتح الورد الآن</Text>
-            <Ionicons name="chevron-back" size={19} color={colors.primary} />
+            <Ionicons accessible={false} name="chevron-back" size={19} color={colors.primary} />
           </Pressable>
         </View>
 
@@ -364,7 +372,7 @@ export default function NowScreen() {
           <View style={styles.summaryRow}>
             {daySummary.map((ward) => (
               <View key={ward.key} style={styles.summaryItem}>
-                <Ionicons
+                <Ionicons accessible={false}
                   name={ward.done ? 'checkmark-circle' : 'ellipse-outline'}
                   size={24}
                   color={ward.done ? colors.primary : colors.textSecondary}
@@ -384,7 +392,7 @@ export default function NowScreen() {
           accessibilityRole="button"
           accessibilityLabel="أذكار أخرى، تصفح المكتبة"
         >
-          <Ionicons name="library-outline" size={21} color={colors.primary} />
+          <Ionicons accessible={false} name="library-outline" size={21} color={colors.primary} />
           <Text style={styles.libraryButtonText}>أذكار أخرى · تصفح المكتبة</Text>
         </Pressable>
       </ScrollView>
@@ -457,7 +465,12 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.md,
-    backgroundColor: colors.neutralSurface,
+    // Light redesign: a visible container — neutralSurface was ~1.03:1
+    // against the page background in light mode (invisible buttons).
+    // Surface + border reads in both modes (dark: subtle glass edge).
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.textSecondary,
   },
   hint: {
     flexDirection: 'row',

@@ -67,16 +67,27 @@ const parseTime = (time: string): number => {
 const isValidWindow = (value: unknown): value is MomentWindow =>
   Array.isArray(value) && value.length === 2 && isTime(value[0]) && isTime(value[1]) && value[0] !== value[1];
 
-/** Check contiguity and full 24-hour coverage, including the midnight wrap. */
+/** Check contiguity and full 24-hour coverage, including the midnight wrap.
+ * The four windows must form ONE sorted chain: each window's end equals the
+ * next window's start (wrapping past midnight). The old check only asked
+ * that each end match SOME start, which accepted overlapping windows —
+ * e.g. day 11:00–04:00 alongside evening 15:30–21:00 and night 21:00–04:00 —
+ * and then getCurrentMoment reported 'day' at 16:00 and 22:00, so the
+ * evening and night wards could never become current. */
 const isContinuousDay = (windows: MomentWindows): boolean => {
-  const starts = Object.values(windows).map(([start]) => start);
+  const entries = (Object.values(windows) as MomentWindow[]).map(([start, end]) => ({
+    start: parseTime(start),
+    end: parseTime(end),
+  }));
+  if (entries.some(({ start, end }) => start === end)) return false;
+  const starts = entries.map((entry) => entry.start);
   if (new Set(starts).size !== 4) return false;
-  return (Object.keys(windows) as Moment[]).every((moment) => {
-    const [start, end] = windows[moment];
-    return Object.entries(windows).some(([other, [otherStart]]) =>
-      other !== moment && otherStart === end
-    ) && parseTime(start) !== parseTime(end);
-  });
+  const sorted = [...entries].sort((a, b) => a.start - b.start);
+  for (let i = 0; i < sorted.length; i++) {
+    const next = sorted[(i + 1) % sorted.length]!;
+    if (sorted[i]!.end !== next.start) return false;
+  }
+  return true;
 };
 
 export function getMomentWindows(): MomentWindows {
@@ -112,6 +123,12 @@ export function setMomentWindows(windows: Partial<MomentWindows>): void {
   const next = cloneDefaultWindows();
   for (const moment of Object.keys(next) as Moment[]) {
     const candidate = windows[moment];
+    if (candidate !== undefined && !isValidWindow(candidate)) {
+      // BH2-01b: an explicitly provided invalid window (e.g. start == end)
+      // used to be silently replaced by the current value, so the editor
+      // displayed a time the engine never stored. Refuse it loudly instead.
+      throw new Error('وقت غير صالح: يجب أن تكون بداية النافذة ونهايتها وقتين مختلفين.');
+    }
     next[moment] = isValidWindow(candidate) ? [...candidate] : [...current[moment]];
   }
   if (!isContinuousDay(next)) {

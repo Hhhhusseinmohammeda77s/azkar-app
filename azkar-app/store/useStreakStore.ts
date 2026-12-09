@@ -49,6 +49,27 @@ const pruneHistory = (history: Record<string, DayCompletion>): Record<string, Da
 
 const getGraceKey = (dateString: string): string => dateString.slice(0, 7);
 
+const getCurrentStreakState = (
+  history: Record<string, DayCompletion>,
+  graceUsedDates: string[],
+  today: string,
+) => {
+  let currentStreak = 0;
+  let lastCompletedDate: string | null = null;
+  for (let i = 0; i <= 365; i++) {
+    const date = getDateNDaysBefore(today, i);
+    if (isFullDay(history[date])) {
+      lastCompletedDate ??= date;
+      currentStreak++;
+      continue;
+    }
+    if (i === 0) continue;
+    if (graceUsedDates.includes(date)) continue;
+    break;
+  }
+  return { currentStreak, lastCompletedDate };
+};
+
 export const isGraceAvailable = (graceUsedDates: string[], today = getTodayString()): boolean =>
   !graceUsedDates.some((date) => getGraceKey(date) === getGraceKey(today));
 
@@ -111,6 +132,7 @@ interface StreakState {
   totalAthkarCount: number;
 
   markCategoryComplete: (category: 'morning' | 'evening' | 'sleep', date: string) => void;
+  unmarkCategoryComplete: (category: 'morning' | 'evening' | 'sleep', date: string) => void;
   addToTotalCount: (count: number) => void;
   checkStreakOnAppOpen: () => void;
   getTodayCompletion: () => DayCompletion;
@@ -234,24 +256,7 @@ export const useStreakStore = create<StreakState>((set, get) => {
         ...state.completionHistory,
         [date]: { ...dayRecord, [category]: true },
       });
-      let currentStreak = state.currentStreak;
-      let longestStreak = state.longestStreak;
-      let lastCompletedDate = state.lastCompletedDate;
-      const graceUsedDates = [...state.graceUsedDates];
-
-      if (isFullDay(history[date]) && !isFullDay(dayRecord)) {
-        const previousDate = getDateNDaysBefore(date, 1);
-        const graceCoversPreviousDay =
-          isFullDay(history[getDateNDaysBefore(date, 2)]) &&
-          graceUsedDates.includes(previousDate);
-        const continues =
-          (lastCompletedDate === previousDate && currentStreak > 0) ||
-          (lastCompletedDate === date && currentStreak > 0) ||
-          (graceCoversPreviousDay && currentStreak > 0);
-        currentStreak = continues ? currentStreak + 1 : 1;
-        longestStreak = Math.max(longestStreak, currentStreak);
-        if (!lastCompletedDate || date >= lastCompletedDate) lastCompletedDate = date;
-      }
+      const { currentStreak, lastCompletedDate } = getCurrentStreakState(history, state.graceUsedDates, today);
 
       update({
         firstUseDate: state.firstUseDate && state.firstUseDate <= today
@@ -259,10 +264,21 @@ export const useStreakStore = create<StreakState>((set, get) => {
           : today,
         completionHistory: history,
         currentStreak,
-        longestStreak,
+        longestStreak: Math.max(state.longestStreak, currentStreak),
         lastCompletedDate,
-        graceUsedDates,
       });
+    },
+
+    unmarkCategoryComplete: (category, date) => {
+      const state = get();
+      const dayRecord = state.completionHistory[date];
+      if (!dayRecord?.[category]) return;
+      const history = {
+        ...state.completionHistory,
+        [date]: { ...dayRecord, [category]: false },
+      };
+      const { currentStreak, lastCompletedDate } = getCurrentStreakState(history, state.graceUsedDates, getTodayString());
+      update({ completionHistory: history, currentStreak, lastCompletedDate });
     },
 
     addToTotalCount: (count) => {
@@ -360,7 +376,9 @@ export const useStreakStore = create<StreakState>((set, get) => {
     },
 
     getWeeklyStats: () => {
-      const history = get().completionHistory;
+      const { completionHistory: history, firstUseDate } = get();
+      const oldestPreviousDate = getDateNDaysAgo(13);
+      const hasPreviousWeekData = firstUseDate !== null && firstUseDate <= oldestPreviousDate;
       const days: WeeklyDayStats[] = [];
       let completedWards = 0;
       let completedDays = 0;
@@ -390,11 +408,9 @@ export const useStreakStore = create<StreakState>((set, get) => {
 
       let previousWards = 0;
       let previousDays = 0;
-      let hasPreviousWeekData = false;
       for (let i = 13; i >= 7; i--) {
         const record = history[getDateNDaysAgo(i)];
         if (!record) continue;
-        hasPreviousWeekData = true;
         previousWards += Number(record.morning) + Number(record.evening) + Number(record.sleep);
         if (isFullDay(record)) previousDays++;
       }

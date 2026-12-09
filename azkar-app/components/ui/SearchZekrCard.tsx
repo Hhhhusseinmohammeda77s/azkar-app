@@ -59,7 +59,7 @@ export const SearchZekrCard: React.FC<SearchZekrCardProps> = React.memo(
             isDue && styles.cardDue,
           ]}
           accessible={true}
-          accessibilityLabel={`ذكر من ${result.category}${isDue ? '، الورد المستحق الآن' : ''}`}
+          accessibilityLabel={`ذكر من ${result.category}: ${result.zekr.replace(/\s+/g, ' ').trim()}. ${countLabel === '—' ? 'العدد غير محدد' : `التكرار ${countLabel}`}${isDue ? '، الورد المستحق الآن' : ''}`}
           accessibilityRole="button"
         >
           <Text style={styles.zekrText} numberOfLines={2}>
@@ -70,7 +70,7 @@ export const SearchZekrCard: React.FC<SearchZekrCardProps> = React.memo(
               <Text style={styles.categoryText}>{result.category}</Text>
               <Text style={[styles.momentText, isDue && styles.momentTextDue]}>
                 {isDue && (
-                  <Ionicons
+                  <Ionicons accessible={false}
                     name="time-outline"
                     size={12}
                     color={colors.primary}
@@ -82,7 +82,7 @@ export const SearchZekrCard: React.FC<SearchZekrCardProps> = React.memo(
             </View>
             <Text style={styles.countText}>• {countLabel}</Text>
             <View style={styles.chevronContainer}>
-              <Ionicons
+              <Ionicons accessible={false}
                 name="chevron-back-outline"
                 size={18}
                 color={colors.textSecondary}
@@ -151,7 +151,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     lineHeight: typography.sizes.sm * typography.lineHeights.ui,
     color: colors.textSecondary,
     textAlign: 'auto',
-    marginRight: spacing.sm,
+    marginStart: spacing.sm,
   },
   chevronContainer: {
     flex: 1,

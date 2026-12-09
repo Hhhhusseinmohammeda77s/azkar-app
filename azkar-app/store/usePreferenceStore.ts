@@ -21,7 +21,7 @@ interface PreferenceState {
   hydrateForOwner: () => void;
   removeReferencesForIds: (ids: string[]) => void;
   // Wave 3 (Toast undo): أعد مرجعيات ذكر محذوف — المفضلة وموضعه في الترتيب.
-  restoreReferences: (id: string, wasFavorite: boolean, orderCategory: string | null, orderIndex: number) => void;
+  restoreReferences: (id: string, wasFavorite: boolean, orderCategory: string | null, orderIndex: number, favoriteIndex: number) => void;
 }
 
 export const usePreferenceStore = create<PreferenceState>((set, get) => ({
@@ -112,10 +112,11 @@ export const usePreferenceStore = create<PreferenceState>((set, get) => ({
     set({ favorites, customOrders });
   },
 
-  restoreReferences: (id, wasFavorite, orderCategory, orderIndex) => {
-    const favorites = !wasFavorite || get().favorites.includes(id)
-      ? get().favorites
-      : [...get().favorites, id];
+  restoreReferences: (id, wasFavorite, orderCategory, orderIndex, favoriteIndex) => {
+    const favorites = [...get().favorites];
+    if (wasFavorite && !favorites.includes(id)) {
+      favorites.splice(Math.max(0, Math.min(favoriteIndex, favorites.length)), 0, id);
+    }
     const customOrders = { ...get().customOrders };
     if (orderCategory !== null) {
       const order = [...(customOrders[orderCategory] ?? [])];

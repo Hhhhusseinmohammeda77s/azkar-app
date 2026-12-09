@@ -12,6 +12,7 @@ import type { GroupId } from '@/constants/groups';
 import { pluralize } from '@/utils/pluralize';
 import { getGroupCompletionRatio } from '@/utils/athkarHelpers';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
+import { useCustomZekrStore } from '@/store/useCustomZekrStore';
 
 interface GroupCardProps {
   id: GroupId;
@@ -30,10 +31,13 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export const GroupCard: React.FC<GroupCardProps> = React.memo(
   ({ id, title, icon, categoryCount, categories, index, isDue = false }) => {
-    const { colors, glassStyles, createStyles } = useAppTheme();
+    const { colors, glassStyles, createStyles, reduceMotion } = useAppTheme();
     const styles = createStyles(createScreenStyles);
     const router = useRouter();
     const dailyProgress = useTasbeehStore((state) => state.dailyProgress);
+    const customAthkar = useCustomZekrStore((state) => state.customAthkar);
+    const editedAthkar = useCustomZekrStore((state) => state.editedAthkar);
+    const deletedAthkar = useCustomZekrStore((state) => state.deletedAthkar);
 
     // For backward compatibility: derive categories from groups.ts if not provided
     const { getGroupById } = require('@/constants/groups');
@@ -42,7 +46,7 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(
 
     const progress = useMemo(
       () => getGroupCompletionRatio(resolvedCategories, dailyProgress),
-      [resolvedCategories, dailyProgress]
+      [resolvedCategories, dailyProgress, customAthkar, editedAthkar, deletedAthkar]
     );
     const categoryLabel = pluralize(categoryCount, {
       one: 'فئة', two: 'فئتان', few: 'فئات', many: 'فئة',
@@ -56,7 +60,7 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(
 
     return (
       <AnimatedPressable
-        entering={FadeInDown.delay(index * 80).springify().damping(14)}
+        entering={reduceMotion ? undefined : FadeInDown.delay(index * 80).springify().damping(14)}
         onPress={handlePress}
         style={({ pressed }) => [
           styles.card,
@@ -76,7 +80,7 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(
         )}
         <View style={styles.content}>
           <View style={styles.iconCircle}>
-            <Ionicons
+            <Ionicons accessible={false}
               name={icon as keyof typeof Ionicons.glyphMap}
               size={22}
               color={isCompleted ? colors.secondary : colors.primary}

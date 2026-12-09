@@ -11,12 +11,15 @@ import { GroupCard } from '@/components/ui/GroupCard';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { spacing, typography, radius, type Colors } from '@/constants/theme';
 import { getDueGroupId, getMomentLabel, getSearchMoment } from '@/utils/searchHelpers';
+import { useMomentClock, useMomentSettings } from '@/utils/moments';
 
 const LibraryScreen = () => {
   const { colors, glassStyles, createStyles } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const router = useRouter();
-  const currentMoment = getSearchMoment();
+  const now = useMomentClock();
+  useMomentSettings();
+  const currentMoment = getSearchMoment(now);
   const dueGroupId = getDueGroupId(currentMoment);
 
   const handleSearch = useCallback(() => router.push('/search'), [router]);
@@ -39,7 +42,7 @@ const LibraryScreen = () => {
           accessibilityLabel="ابحث عن ذكر أو فئة"
           accessibilityRole="button"
         >
-          <Ionicons name="search-outline" size={22} color={colors.secondary} />
+          <Ionicons accessible={false} name="search-outline" size={22} color={colors.secondary} />
           <Text style={styles.searchText}>ابحث عن ذكر أو فئة…</Text>
         </Pressable>
 
@@ -54,13 +57,13 @@ const LibraryScreen = () => {
           accessibilityRole="button"
         >
           <View style={styles.favoriteIcon}>
-            <Ionicons name="star" size={22} color={colors.secondary} />
+            <Ionicons accessible={false} name="star" size={22} color={colors.secondary} />
           </View>
           <View style={styles.favoriteTextContainer}>
             <Text style={styles.sectionTitle}>المفضلة</Text>
             <Text style={styles.favoriteSubtitle}>أذكارك المحفوظة في مكان واحد</Text>
           </View>
-          <Ionicons name="chevron-back-outline" size={20} color={colors.textSecondary} />
+          <Ionicons accessible={false} name="chevron-back-outline" size={20} color={colors.textSecondary} />
         </Pressable>
 
         <View style={styles.headingRow}>

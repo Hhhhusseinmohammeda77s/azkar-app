@@ -160,7 +160,7 @@ const uploadSnapshot = async (userId: string, merge: boolean) => {
   }
 };
 
-const queueSync = (userId: string, merge: boolean): Promise<void> => {
+const queueSync = (userId: string, merge: boolean): Promise<boolean> => {
   const generation = syncGeneration;
   syncQueue = syncQueue.then(async () => {
     if (!isCurrentSync(userId, generation)) return;
@@ -170,7 +170,9 @@ const queueSync = (userId: string, merge: boolean): Promise<void> => {
     // لا تسمح لردّ قديم بالعودة بعد تغيير الحساب.
     if (!isCurrentSync(userId, syncGeneration)) return;
   });
-  return syncQueue;
+  return syncQueue.then(() =>
+    isCurrentSync(userId, generation) && useAuthStore.getState().syncStatus === 'synced'
+  );
 };
 
 const scheduleSync = () => {
@@ -187,19 +189,25 @@ const networkError = (error: unknown): AuthError => {
   const status = typeof error === 'object' && error !== null && 'status' in error
     ? error.status
     : undefined;
-  if ((typeof status === 'number' && status !== 0) || (error instanceof Error && 'code' in error)) {
+  if (typeof status === 'number' && status !== 0) {
     return {
       name: 'AuthApiError',
       message: arabicAuthErrorMessage(error),
-      status: typeof status === 'number' && status !== 0 ? status : 400,
+      status,
     } as AuthError;
   }
   return {
     name: 'AuthRetryableFetchError',
-    message: 'تعذر الاتصال بالخادم. تحقق من الإنترنت وحاول مرة أخرى.',
+    message: arabicAuthErrorMessage(error),
     status: 0,
   } as AuthError;
 };
+
+const signOutSyncError = (): AuthError => ({
+  name: 'AuthApiError',
+  message: 'تعذر رفع بياناتك إلى السحابة، لذلك لم يتم تسجيل الخروج. بياناتك محفوظة على هذا الجهاز؛ تحقق من الاتصال وحاول مرة أخرى.',
+  status: 0,
+} as AuthError);
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
@@ -323,7 +331,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // يثبّت الجلسة (setSession)؛ وصول الجلسة للمخزن يفعّل حارس التنقل
       // في app/_layout.tsx فينقل المستخدم للرئيسية تلقائياً.
       await completeAuthRedirect(result.url);
-      return { error: null };
+      if (useAuthStore.getState().user) return { error: null };
+      return {
+        error: {
+          name: 'AuthApiError',
+          message: 'تعذر تثبيت جلسة تسجيل الدخول بجوجل. حاول مرة أخرى.',
+          status: 400,
+        } as AuthError,
+      };
     } catch (error) {
       return { error: networkError(error) };
     } finally {
@@ -334,7 +349,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   signOut: async () => {
     set({ loading: true });
     try {
-      if (activeSyncUserId) await queueSync(activeSyncUserId, false);
+      if (activeSyncUserId) {
+        const synced = await queueSync(activeSyncUserId, false);
+        if (!synced) return { error: signOutSyncError() };
+      }
       const { error } = await supabase.auth.signOut();
       if (error) return { error };
       activeSyncUserId = null;

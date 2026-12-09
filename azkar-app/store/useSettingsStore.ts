@@ -29,9 +29,29 @@ const loadNotificationSettings = (): NotificationSettings => {
   const saved = storage.getString('notificationSettings');
   if (!saved) return freshNotificationSettings;
   try {
-    return JSON.parse(saved) as NotificationSettings;
+    const parsed = JSON.parse(saved) as Partial<NotificationSettings>;
+    if (!parsed || typeof parsed !== 'object') return freshNotificationSettings;
+    // BH2-05: a partial/corrupt blob must not yield undefined hours/minutes
+    // (they would reach the notification triggers). Merge per-key over the
+    // defaults, same rule set as the useNotifications foreground listener.
+    const merged = { ...freshNotificationSettings } as unknown as Record<string, unknown>;
+    (Object.keys(freshNotificationSettings) as (keyof NotificationSettings)[]).forEach((key) => {
+      const value = parsed[key];
+      if (key.endsWith('Enabled')) {
+        if (typeof value === 'boolean') merged[key] = value;
+      } else if (key.endsWith('Hour')) {
+        if (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 23) {
+          merged[key] = value;
+        }
+      } else if (key.endsWith('Minute')) {
+        if (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 59) {
+          merged[key] = value;
+        }
+      }
+    });
+    return merged as unknown as NotificationSettings;
   } catch {
-    return DEFAULT_NOTIFICATION_SETTINGS;
+    return freshNotificationSettings;
   }
 };
 
@@ -107,7 +127,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const { morningEnabled, eveningEnabled, sleepEnabled, fridayEnabled } = get().notifications;
     if (!morningEnabled && !eveningEnabled && !sleepEnabled && !fridayEnabled) return true;
     const granted = await hasNotificationPermission();
-    if (granted) return true;
+    if (granted) {
+      // BH2-07: permission granted but schedules may be missing (denied toggle
+      // earlier, or granted via the banner's system-settings path) — reschedule
+      // so enabled reminders actually fire. Idempotent when already scheduled.
+      await get().rescheduleAllNotifications();
+      return true;
+    }
     const updated = Object.fromEntries(
       Object.entries(get().notifications).map(([key, value]) => [
         key,

@@ -1,14 +1,15 @@
 // app/dashboard.tsx
 // أرقام المواظبة مع مقامات محددة، والصباح والمساء منفصلان دائمًا.
 
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { spacing, radius, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useStreakStore, getTodayString } from '@/store/useStreakStore';
+import { getCurrentMoment, useMomentClock } from '@/utils/moments';
 import { ProgressRing } from '@/components/ui/ProgressRing';
 import { useToast } from '@/components/ui/Toast';
 import { pluralize } from '@/utils/pluralize';
@@ -37,8 +38,24 @@ const DashboardScreen = () => {
   const styles = createStyles(createScreenStyles);
   const router = useRouter();
   const { showToast } = useToast();
+  const now = useMomentClock();
+  const [today, setToday] = useState(getTodayString);
+  useFocusEffect(useCallback(() => {
+    setToday(getTodayString());
+  }, [now]));
   const openWeeklyStats = useCallback(() => router.push('/weekly-stats'), [router]);
-  const startWard = useCallback(() => router.push('/athkar/أذكار الصباح'), [router]);
+  // BH2-09: the empty-state CTA used to always open the morning ward, even
+  // in the evening or at night. Open the current moment's ward instead;
+  // 'day' falls back to morning, mirroring the Now screen's daytime catch-up.
+  const startWard = useCallback(() => {
+    const moment = getCurrentMoment();
+    const category = moment === 'evening'
+      ? 'أذكار المساء'
+      : moment === 'night'
+        ? 'أذكار النوم'
+        : 'أذكار الصباح';
+    router.push(`/athkar/${category}`);
+  }, [router]);
   const currentStreak = useStreakStore((state) => state.currentStreak);
   const longestStreak = useStreakStore((state) => state.longestStreak);
   const totalAthkarCount = useStreakStore((state) => state.totalAthkarCount);
@@ -53,16 +70,16 @@ const DashboardScreen = () => {
   const getYesterdayRepairStatus = useStreakStore((state) => state.getYesterdayRepairStatus);
   const repairYesterday = useStreakStore((state) => state.repairYesterday);
 
-  const weeklyData = useMemo(() => getWeeklyData(), [completionHistory, getWeeklyData]);
+  const weeklyData = useMemo(() => getWeeklyData(), [completionHistory, getWeeklyData, today]);
   const monthly = useMemo(
     () => getMonthlyStats(),
-    [completionHistory, firstUseDate, getMonthlyStats],
+    [completionHistory, firstUseDate, getMonthlyStats, today],
   );
-  const strength = useMemo(() => getStreakStrength(), [completionHistory, getStreakStrength]);
-  const grace = useMemo(() => getGraceStatus(), [graceUsedDates, getGraceStatus]);
+  const strength = useMemo(() => getStreakStrength(), [completionHistory, getStreakStrength, today]);
+  const grace = useMemo(() => getGraceStatus(), [graceUsedDates, getGraceStatus, today]);
   const repair = useMemo(
     () => getYesterdayRepairStatus(),
-    [completionHistory, firstUseDate, repairedYesterdayDates, getYesterdayRepairStatus],
+    [completionHistory, firstUseDate, repairedYesterdayDates, getYesterdayRepairStatus, today],
   );
   const hasHistory = Object.values(completionHistory).some(
     (day) => day.morning || day.evening || day.sleep,
@@ -95,7 +112,7 @@ const DashboardScreen = () => {
     return (
       <SafeAreaView style={styles.container} edges={['bottom']}>
         <View style={styles.emptyState}>
-          <Ionicons name="stats-chart-outline" size={48} color={colors.primary} />
+          <Ionicons accessible={false} name="stats-chart-outline" size={48} color={colors.primary} />
           <Text style={styles.emptyTitle}>ابدأ أول ورد</Text>
           <Text style={styles.emptyText}>
             ستظهر هنا أيامك المكتملة والجزئية، مع تعريف واضح لكل رقم.
@@ -166,17 +183,18 @@ const DashboardScreen = () => {
             {weeklyData.map((day) => (
               <View
                 key={day.date}
+                accessible={true}
                 accessibilityLabel={`${day.dayLabel}: ${day.status === 'complete' ? 'مكتمل' : day.status === 'partial' ? 'جزئي' : 'لم يكتمل'}؛ الصباح ${day.morning ? 'مكتمل' : 'لم يكتمل'}، المساء ${day.evening ? 'مكتمل' : 'لم يكتمل'}`}
                 style={[
                   styles.weekCapsule,
                   day.completed ? styles.weekCapsuleCompleted : styles.weekCapsuleEmpty,
-                  day.date === getTodayString() && styles.weekCapsuleToday,
+                  day.date === today && styles.weekCapsuleToday,
                 ]}
               >
                 {day.completed ? (
-                  <Ionicons name="checkmark-circle" size={18} color={colors.primary} />
+                  <Ionicons accessible={false} name="checkmark-circle" size={18} color={colors.primary} />
                 ) : day.partial ? (
-                  <Ionicons name="remove-circle-outline" size={18} color={colors.secondary} />
+                  <Ionicons accessible={false} name="remove-circle-outline" size={18} color={colors.secondary} />
                 ) : (
                   <View style={styles.weekCapsuleDot} />
                 )}
@@ -184,9 +202,25 @@ const DashboardScreen = () => {
                 <Text style={styles.dayStatus}>
                   {day.completed ? 'مكتمل' : day.partial ? 'جزئي' : '—'}
                 </Text>
-                <Text style={styles.wardStatus}>
-                  ص {day.morning ? '✓' : '—'} · م {day.evening ? '✓' : '—'}
-                </Text>
+                <View style={styles.wardStatusRow}>
+                  <View style={styles.wardStatusItem}>
+                    <Text style={styles.wardStatus}>ص</Text>
+                    {day.morning ? (
+                      <Ionicons accessible={false} name="checkmark" size={13} color={colors.primary} />
+                    ) : (
+                      <Text style={styles.wardStatus}>—</Text>
+                    )}
+                  </View>
+                  <Text style={styles.wardStatus}>·</Text>
+                  <View style={styles.wardStatusItem}>
+                    <Text style={styles.wardStatus}>م</Text>
+                    {day.evening ? (
+                      <Ionicons accessible={false} name="checkmark" size={13} color={colors.primary} />
+                    ) : (
+                      <Text style={styles.wardStatus}>—</Text>
+                    )}
+                  </View>
+                </View>
               </View>
             ))}
           </View>
@@ -201,12 +235,12 @@ const DashboardScreen = () => {
           accessibilityLabel="عرض الإحصاءات الأسبوعية"
           style={({ pressed }) => [styles.weeklyStatsCard, glassStyles.glassPanel, pressed && styles.pressed]}
         >
-          <Ionicons name="bar-chart-outline" size={26} color={colors.primary} />
+          <Ionicons accessible={false} name="bar-chart-outline" size={26} color={colors.primary} />
           <View style={styles.weeklyStatsTextContainer}>
             <Text style={styles.weeklyStatsTitle}>الإحصاءات الأسبوعية</Text>
             <Text style={styles.weeklyStatsSubtitle}>تفاصيل الصباح والمساء والنوم ومقارنة الأسبوعين</Text>
           </View>
-          <Ionicons name="chevron-back" size={22} color={colors.textSecondary} />
+          <Ionicons accessible={false} name="chevron-back" size={22} color={colors.textSecondary} />
         </Pressable>
 
         <View style={[styles.sectionCard, glassStyles.glassPanelLg]}>
@@ -260,7 +294,7 @@ const DashboardScreen = () => {
         </View>
 
         <View style={[styles.motivationCard, glassStyles.glassPanelLg]}>
-          <Ionicons name="heart-outline" size={24} color={colors.secondary} />
+          <Ionicons accessible={false} name="heart-outline" size={24} color={colors.secondary} />
           <Text style={styles.motivationText}>{getStreakMessage(currentStreak)}</Text>
         </View>
       </ScrollView>
@@ -353,6 +387,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   weekCapsuleDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.surfaceHighlight },
   weekCapsuleLabel: { fontFamily: typography.fonts.uiBold, fontSize: 13, color: colors.textPrimary },
   dayStatus: { fontFamily: typography.fonts.ui, fontSize: 13, color: colors.textSecondary },
+  wardStatusRow: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  wardStatusItem: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 18 },
   wardStatus: { fontFamily: typography.fonts.ui, fontSize: 13, color: colors.textSecondary },
   weeklyStatsCard: {
     flexDirection: 'row-reverse',

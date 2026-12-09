@@ -48,7 +48,8 @@ interface TasbeehState {
   hydrateForOwner: () => void;
   removeProgressForIds: (ids: string[]) => void;
   // Wave 3 (Toast undo): put back a zekr's saved today-count after a delete+undo.
-  restoreProgress: (id: string, count: number) => void;
+  restoreProgress: (id: string, count: number, wasCompleted: boolean) => void;
+  reconcileTargetCount: (id: string, targetCount: number) => void;
 }
 
 // ─── Store ────────────────────────────────────────────────────
@@ -85,12 +86,10 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
       const newCount = currentCount + 1;
       const updatedProgress = { ...dailyProgress, [id]: newCount };
 
-      let updatedCompleted = [...completedToday];
-      if (newCount >= targetCount && !completedToday.includes(id)) {
-        updatedCompleted = [...completedToday, id];
-        // عدّاد إجمالي الأذكار المكتملة (كان ميتاً: لا أحد ينادي addToTotalCount فبقي 0 دائماً)
-        useStreakStore.getState().addToTotalCount(1);
-      }
+      const updatedCompleted = newCount >= targetCount && !completedToday.includes(id)
+        ? [...completedToday, id]
+        : completedToday;
+      useStreakStore.getState().addToTotalCount(1);
 
       saveOwnedValue(storage, 'dailyProgress', updatedProgress);
       saveOwnedValue(storage, 'completedToday', updatedCompleted);
@@ -121,6 +120,7 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
     },
 
     resetCategoryProgress: (category: string) => {
+      get().checkAndResetIfNewDay();
       const { dailyProgress, completedToday } = get();
       
       // 1. الأذكار الأصلية بصيغة json-category-index
@@ -153,8 +153,12 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
       
       saveOwnedValue(storage, 'dailyProgress', newProgress);
       saveOwnedValue(storage, 'completedToday', newCompleted);
-      
+
       set({ dailyProgress: newProgress, completedToday: newCompleted });
+      const ward = category === 'أذكار الصباح' ? 'morning'
+        : category === 'أذكار المساء' ? 'evening'
+          : category === 'أذكار النوم' ? 'sleep' : null;
+      if (ward) useStreakStore.getState().unmarkCategoryComplete(ward, getTodayDateString());
     },
 
     checkAndResetIfNewDay: () => {
@@ -196,11 +200,34 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
       set({ dailyProgress, completedToday });
     },
 
-    restoreProgress: (id, count) => {
+    restoreProgress: (id, count, wasCompleted) => {
       if (count <= 0) return;
+      get().checkAndResetIfNewDay();
       const dailyProgress = { ...get().dailyProgress, [id]: count };
+      const completedToday = wasCompleted && !get().completedToday.includes(id)
+        ? [...get().completedToday, id]
+        : get().completedToday;
       saveOwnedValue(storage, 'dailyProgress', dailyProgress);
-      set({ dailyProgress });
+      saveOwnedValue(storage, 'completedToday', completedToday);
+      set({ dailyProgress, completedToday });
+    },
+
+    reconcileTargetCount: (id, targetCount) => {
+      get().checkAndResetIfNewDay();
+      const { dailyProgress, completedToday } = get();
+      const currentCount = dailyProgress[id] ?? 0;
+      if (currentCount === 0 && !completedToday.includes(id)) return;
+      const newCount = Math.min(currentCount, targetCount);
+      const isComplete = newCount >= targetCount;
+      const newProgress = { ...dailyProgress };
+      if (newCount > 0) newProgress[id] = newCount;
+      else delete newProgress[id];
+      const newCompleted = isComplete
+        ? completedToday.includes(id) ? completedToday : [...completedToday, id]
+        : completedToday.filter((completedId) => completedId !== id);
+      saveOwnedValue(storage, 'dailyProgress', newProgress);
+      saveOwnedValue(storage, 'completedToday', newCompleted);
+      set({ dailyProgress: newProgress, completedToday: newCompleted });
     },
 
     hydrateForOwner: () => {

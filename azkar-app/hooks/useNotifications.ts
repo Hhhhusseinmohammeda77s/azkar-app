@@ -6,8 +6,9 @@ import { AppState, Platform } from 'react-native';
 import { createMMKV } from 'react-native-mmkv';
 import { useStreakStore } from '@/store/useStreakStore';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
+import { useCustomZekrStore } from '@/store/useCustomZekrStore';
 import { DEFAULT_NOTIFICATION_SETTINGS, type NotificationSettings } from '@/types/athkar';
-import { getTodayDateString } from '@/utils/athkarHelpers';
+import { getTodayDateString, getMergedAthkar } from '@/utils/athkarHelpers';
 import {
   getCurrentMoment,
   getMomentWindows,
@@ -76,6 +77,12 @@ const readIgnoreState = (): IgnoreState => {
     // Scheduling can continue with daily reminders when storage is unavailable.
   }
   return { ignores: {}, pausedUntil: {}, lastCountedDate: {} };
+};
+
+// BH2-08: global "reset everything" must also drop the ignore gradient's
+// pauses, or a ward paused up to 7 days keeps suppressing fresh reminders.
+export const clearNotificationIgnoreState = (): void => {
+  getIgnoreStorage().remove('ignoreState');
 };
 
 export const evaluateReminderIgnores = (settings: NotificationSettings): void => {
@@ -220,6 +227,30 @@ export const handleNotificationAction = async (
 
   if (actionIdentifier === 'MARK_DONE') {
     useStreakStore.getState().markCategoryComplete(ward, getTodayDateString());
+    // R3-01: also complete the ward's daily progress. The streak mark alone
+    // left the ward itself incomplete — the Now screen's resume (firstIncomplete)
+    // and the reading screen (allCompleted effect) both derive from dailyProgress,
+    // so the ward would still open at an unfinished zekr after "أكملت". Complete
+    // every not-yet-complete zekr in the merged list.
+    // CORRECTION (coordinator verification): incrementCount adds exactly 1 per
+    // call (its second argument is the completion TARGET, not an amount), so a
+    // single call left a 3x zekr at 1/3 and the ward still incomplete. Repeat
+    // it until each zekr reaches its target — the call itself guards the
+    // completedToday/total-count side effects to once per zekr.
+    const category = wardDetails[ward].category;
+    const { customAthkar, editedAthkar, deletedAthkar } = useCustomZekrStore.getState();
+    const merged = getMergedAthkar(
+      category,
+      useTasbeehStore.getState().dailyProgress,
+      { customAthkar, editedAthkar, deletedAthkar },
+    );
+    for (const zekr of merged) {
+      if (zekr.isCompleted) continue;
+      const target = zekr.count ?? 1;
+      for (let n = zekr.currentCount; n < target; n++) {
+        useTasbeehStore.getState().incrementCount(zekr.id, target);
+      }
+    }
   } else if (actionIdentifier === 'SNOOZE_30') {
     await Notifications.scheduleNotificationAsync({
       content: {

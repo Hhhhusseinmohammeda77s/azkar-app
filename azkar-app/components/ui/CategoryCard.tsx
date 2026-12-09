@@ -12,6 +12,7 @@ import { getTodayDateString, getMergedAthkar } from '@/utils/athkarHelpers';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { useCustomZekrStore } from '@/store/useCustomZekrStore';
 import { pluralize } from '@/utils/pluralize';
+import { usePreferenceStore } from '@/store/usePreferenceStore';
 
 interface CategoryCardProps {
   category: string;
@@ -34,12 +35,13 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
     const customAthkar = useCustomZekrStore((s) => s.customAthkar);
     const editedAthkar = useCustomZekrStore((s) => s.editedAthkar);
     const deletedAthkar = useCustomZekrStore((s) => s.deletedAthkar);
+    const customOrder = usePreferenceStore((state) => state.customOrders[category]);
 
     const [resumeModalVisible, setResumeModalVisible] = useState(false);
 
     const mergedAthkarList = useMemo(
       () => getMergedAthkar(category, dailyProgress, { customAthkar, editedAthkar, deletedAthkar }),
-      [category, dailyProgress, customAthkar, editedAthkar, deletedAthkar]
+      [category, dailyProgress, customAthkar, editedAthkar, deletedAthkar, customOrder]
     );
 
     const athkarCount = useMemo(() => mergedAthkarList.length, [mergedAthkarList]);
@@ -69,9 +71,12 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
       scale.value = withSpring(1, { damping: 15 });
     }, [scale]);
 
-    const navigateToCategory = useCallback(() => {
+    const navigateToCategory = useCallback((highlight?: string) => {
       incrementVisit(category);
-      router.push(`/athkar/${encodeURIComponent(category)}`);
+      router.push({
+        pathname: `/athkar/${encodeURIComponent(category)}`,
+        ...(highlight ? { params: { highlight } } : {}),
+      });
     }, [category, router, incrementVisit]);
 
     const handlePress = useCallback(() => {
@@ -87,8 +92,8 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
 
     const handleResume = useCallback(() => {
       setResumeModalVisible(false);
-      navigateToCategory();
-    }, [navigateToCategory]);
+      navigateToCategory(mergedAthkarList.find((zekr) => !zekr.isCompleted)?.id);
+    }, [navigateToCategory, mergedAthkarList]);
 
     const handleRestart = useCallback(() => {
       setResumeModalVisible(false);
@@ -109,7 +114,7 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
               pressed && { opacity: 0.85 },
               isCompleted && styles.cardCompleted,
               // E27: groupColor is the group's accent color (approved in groups.ts)
-              { borderLeftWidth: 3, borderLeftColor: groupColor },
+              { borderStartWidth: 3, borderStartColor: groupColor },
             ]}
             accessible={true}
             accessibilityLabel={`${category}، ${pluralize(athkarCount, {
@@ -117,7 +122,7 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
               two: 'ذكران',
               few: 'أذكار',
               many: 'ذكرًا',
-            })}`}
+            })}${isCompleted ? '، مكتمل' : hasIncompleteSession ? '، جلسة غير مكتملة' : ''}`}
             accessibilityRole="button"
           >
             <View style={styles.textContainer}>
@@ -142,7 +147,7 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
             </View>
 
             <View style={styles.leftSection}>
-              <Ionicons
+              <Ionicons accessible={false}
                 name="chevron-back-outline"
                 size={20}
                 color={colors.textSecondary}
@@ -168,12 +173,16 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
                 <Pressable
                   style={[styles.resumeModalButton, styles.resumeModalButtonCancel]}
                   onPress={handleRestart}
+                  accessibilityRole="button"
+                  accessibilityLabel="ابدأ من جديد مع حذف تقدم هذه الجلسة"
                 >
                   <Text style={styles.resumeModalButtonTextCancel}>لا، ابدأ من جديد</Text>
                 </Pressable>
                 <Pressable
                   style={[styles.resumeModalButton, styles.resumeModalButtonConfirm]}
                   onPress={handleResume}
+                  accessibilityRole="button"
+                  accessibilityLabel={`متابعة الجلسة غير المكتملة في ${category}`}
                 >
                   <Text style={styles.resumeModalButtonText}>نعم، استمر</Text>
                 </Pressable>
@@ -199,12 +208,12 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     overflow: 'hidden',
   },
   cardCompleted: {
-    borderLeftWidth: 3,
-    borderLeftColor: colors.primary,
+    borderStartWidth: 3,
+    borderStartColor: colors.primary,
   },
   textContainer: {
     flex: 1,
-    marginRight: spacing.md,
+    marginEnd: spacing.md,
   },
   title: {
     fontFamily: typography.fonts.uiBold,
@@ -260,6 +269,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   resumeModalButton: {
     flex: 1,
+    minHeight: 48,
+    justifyContent: 'center',
     paddingVertical: spacing.md,
     borderRadius: radius.md,
     alignItems: 'center',
@@ -267,14 +278,14 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   resumeModalButtonCancel: {
     backgroundColor: colors.transparent,
     borderWidth: 1,
-    borderColor: colors.surfaceHighlight,
+    borderColor: colors.textSecondary,
   },
   resumeModalButtonConfirm: {
     backgroundColor: colors.primary,
   },
   resumeModalButtonText: {
     fontFamily: typography.fonts.uiBold,
-    color: colors.background,
+    color: colors.onAccent,
     fontSize: typography.sizes.base,
   },
   resumeModalButtonTextCancel: {

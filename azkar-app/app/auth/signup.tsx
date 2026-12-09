@@ -19,7 +19,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { arabicAuthErrorMessage } from '@/utils/authCallback';
 
 const SignupScreen = () => {
-  const { colors, glassStyles, createStyles } = useAppTheme();
+  const { colors, glassStyles, createStyles, reduceMotion } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const router = useRouter();
   const signUp = useAuthStore((s) => s.signUp);
@@ -65,23 +65,23 @@ const SignupScreen = () => {
     >
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <Animated.View
-          entering={FadeInDown.delay(100).springify().damping(15)}
+          entering={reduceMotion ? undefined : FadeInDown.delay(100).springify().damping(15)}
           style={styles.headerContainer}
         >
           <View style={styles.logoCircle}>
-            <Ionicons name="person-add" size={32} color={colors.primary} />
+            <Ionicons accessible={false} name="person-add" size={32} color={colors.primary} />
           </View>
           <Text style={styles.title}>إنشاء حساب جديد</Text>
           <Text style={styles.subtitle}>انضم إلينا لمزامنة تقدمك في حفظ الأذكار</Text>
         </Animated.View>
 
         <Animated.View
-          entering={FadeInDown.delay(200).springify().damping(15)}
+          entering={reduceMotion ? undefined : FadeInDown.delay(200).springify().damping(15)}
           style={[styles.formCard, glassStyles.glassPanelLg]}
         >
           {errorMsg && (
             <View style={styles.errorContainer}>
-              <Ionicons name="alert-circle" size={18} color={colors.danger} />
+              <Ionicons accessible={false} name="alert-circle" size={18} color={colors.danger} />
               <Text style={styles.errorText}>{errorMsg}</Text>
             </View>
           )}
@@ -89,7 +89,7 @@ const SignupScreen = () => {
           {/* اسم المستخدم */}
           <Text style={styles.inputLabel}>اسم المستخدم</Text>
           <View style={styles.inputContainer}>
-            <Ionicons name="person-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
+            <Ionicons accessible={false} name="person-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
             <TextInput
               style={styles.input}
               placeholder="اختر اسم مستخدم مميز"
@@ -98,13 +98,14 @@ const SignupScreen = () => {
               onChangeText={setUsername}
               autoCapitalize="none"
               autoCorrect={false}
+              accessibilityLabel="اسم المستخدم"
             />
           </View>
 
           {/* البريد الإلكتروني */}
           <Text style={styles.inputLabel}>البريد الإلكتروني</Text>
           <View style={styles.inputContainer}>
-            <Ionicons name="mail-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
+            <Ionicons accessible={false} name="mail-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
             <TextInput
               style={styles.input}
               placeholder="أدخل بريدك الإلكتروني الفعلي"
@@ -114,14 +115,21 @@ const SignupScreen = () => {
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="email-address"
+              accessibilityLabel="البريد الإلكتروني"
             />
           </View>
 
           {/* كلمة المرور */}
           <Text style={styles.inputLabel}>كلمة المرور</Text>
           <View style={styles.inputContainer}>
-            <Pressable onPress={() => setSecureText(!secureText)} hitSlop={10}>
-              <Ionicons
+            <Pressable
+              onPress={() => setSecureText(!secureText)}
+              style={styles.visibilityButton}
+              accessibilityRole="button"
+              accessibilityLabel={secureText ? 'إظهار كلمة المرور' : 'إخفاء كلمة المرور'}
+              accessibilityState={{ checked: !secureText }}
+            >
+              <Ionicons accessible={false}
                 name={secureText ? 'eye-off-outline' : 'eye-outline'}
                 size={18}
                 color={colors.textSecondary}
@@ -137,8 +145,10 @@ const SignupScreen = () => {
               secureTextEntry={secureText}
               autoCapitalize="none"
               autoCorrect={false}
+              accessibilityLabel="كلمة المرور"
+              accessibilityHint="ستة أحرف على الأقل"
             />
-            <Ionicons name="lock-closed-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
+            <Ionicons accessible={false} name="lock-closed-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
           </View>
 
           {/* زر التسجيل */}
@@ -150,6 +160,7 @@ const SignupScreen = () => {
             ]}
             onPress={handleSignup}
             disabled={loading}
+            accessibilityRole="button"
           >
             {loading ? (
               <ActivityIndicator color={colors.background} />
@@ -257,7 +268,15 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     marginLeft: spacing.xs,
   },
   eyeIcon: {
-    marginRight: spacing.xs,
+    marginRight: 0,
+  },
+  visibilityButton: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: -spacing.sm,
+    marginRight: -spacing.sm,
   },
   input: {
     flex: 1,

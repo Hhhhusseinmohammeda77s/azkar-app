@@ -36,10 +36,17 @@ export const normalizeArabic = (text: string): string => {
 
 // ─── البحث في أسماء الفئات (135 فئة) ──────────────────────────
 
-export const searchCategories = (query: string): string[] => {
+export const searchCategories = (
+  query: string,
+  customStore?: Pick<CustomZekrState, 'customAthkar' | 'deletedAthkar'>,
+): string[] => {
   const normalizedQuery = normalizeArabic(query);
   if (normalizedQuery.length === 0) return [];
-  return getAllCategories().filter((category) =>
+  const categories = new Set(getAllCategories());
+  for (const [id, zekr] of Object.entries(customStore?.customAthkar ?? {})) {
+    if (!customStore?.deletedAthkar[id]) categories.add(zekr.category);
+  }
+  return Array.from(categories).filter((category) =>
     normalizeArabic(category).includes(normalizedQuery)
   );
 };
@@ -72,11 +79,10 @@ export const searchZekrText = (
         zekr: zekr.zekr,
         count: zekr.count,
       });
-      if (results.length >= limit) break;
     }
   }
 
-  return results;
+  return results.slice(0, limit);
 };
 
 // ─── اللحظة والورد المستحق ────────────────────────────────────

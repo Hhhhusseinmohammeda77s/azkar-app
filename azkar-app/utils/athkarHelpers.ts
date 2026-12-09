@@ -135,7 +135,13 @@ export const getFavoriteAthkar = (
   if (favorites.length === 0) return [];
   const allCategories = new Set<string>(getAllCategories());
   Object.values(customStore.customAthkar).forEach((zekr) => allCategories.add(zekr.category));
-  return Array.from(allCategories)
-    .flatMap((category) => getMergedAthkar(category, dailyProgress, customStore))
-    .filter((zekr) => favorites.includes(zekr.id));
+  const recordsById = new Map(
+    Array.from(allCategories)
+      .flatMap((category) => getMergedAthkar(category, dailyProgress, customStore))
+      .map((zekr) => [zekr.id, zekr]),
+  );
+  return favorites.flatMap((id) => {
+    const zekr = recordsById.get(id);
+    return zekr ? [zekr] : [];
+  });
 };

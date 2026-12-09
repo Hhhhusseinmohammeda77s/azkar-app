@@ -39,8 +39,11 @@ const clampCount = (value: number): number =>
   Number.isNaN(value) ? 1 : Math.min(1000, Math.max(1, Math.trunc(value)));
 
 const parseCount = (value: string): number | null => {
-  const trimmed = value.trim();
-  return /^[0-9]+$/.test(trimmed) ? clampCount(Number(trimmed)) : null;
+  const normalized = value.trim().replace(/[٠-٩۰-۹]/g, (digit) =>
+    String(digit.charCodeAt(0) - (digit <= '٩' ? '٠'.charCodeAt(0) : '۰'.charCodeAt(0))));
+  if (!/^[0-9]+$/.test(normalized)) return null;
+  const parsed = Number(normalized);
+  return parsed >= 1 && parsed <= 1000 ? parsed : null;
 };
 
 export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
@@ -104,8 +107,8 @@ export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
         <View style={styles.container}>
           {/* Header */}
           <View style={styles.header}>
-            <Pressable onPress={props.onClose} style={styles.closeBtn} hitSlop={12}>
-              <Ionicons name="close" size={22} color={colors.textSecondary} />
+            <Pressable onPress={props.onClose} style={styles.closeBtn} hitSlop={12} accessibilityRole="button" accessibilityLabel="إغلاق نافذة تعديل الذكر">
+              <Ionicons accessible={false} name="close" size={22} color={colors.textSecondary} />
             </Pressable>
             <Text style={styles.headerTitle}>
               {isAddMode ? 'إضافة ذكر جديد' : 'تعديل الذكر'}
@@ -127,6 +130,7 @@ export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
               textAlignVertical="top"
               placeholder="أدخل نص الذكر هنا..."
               placeholderTextColor={colors.textSecondary}
+              accessibilityLabel="نص الذكر، مطلوب"
             />
 
             {/* الوصف / الفضل */}
@@ -139,6 +143,7 @@ export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
               textAlignVertical="top"
               placeholder="فضل أو شرح الذكر (اختياري)..."
               placeholderTextColor={colors.textSecondary}
+              accessibilityLabel="الفضل أو الوصف، اختياري"
             />
 
             {/* المرجع */}
@@ -149,6 +154,7 @@ export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
               onChangeText={setReference}
               placeholder="المصدر (رواه البخاري...)"
               placeholderTextColor={colors.textSecondary}
+              accessibilityLabel="المرجع، اختياري"
             />
 
             {/* عدد التكرارات */}
@@ -161,6 +167,8 @@ export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
               keyboardType="number-pad"
               textAlign="center"
               placeholderTextColor={colors.textSecondary}
+              accessibilityLabel="عدد التكرارات"
+              accessibilityHint="أدخل رقمًا صحيحًا بين 1 و 1000"
             />
             {hasCountError && (
               <Text style={styles.countError} accessibilityLiveRegion="polite">
@@ -173,6 +181,9 @@ export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
               onPress={handleSave}
               disabled={saveDisabled}
               style={[styles.saveBtn, saveDisabled && styles.saveBtnDisabled]}
+              accessibilityRole="button"
+              accessibilityLabel={isAddMode ? 'إضافة الذكر' : 'حفظ التعديلات'}
+              accessibilityState={{ disabled: saveDisabled }}
             >
               <Text style={styles.saveBtnText}>
                 {isAddMode ? 'إضافة الذكر' : 'حفظ التعديلات'}
@@ -217,7 +228,10 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     textAlign: 'auto',
   },
   closeBtn: {
-    padding: spacing.xs,
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   body: {
     padding: spacing.lg,
@@ -265,6 +279,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     textAlign: 'center',
   },
   saveBtn: {
+    minHeight: 48,
+    justifyContent: 'center',
     marginTop: spacing.xl,
     backgroundColor: colors.primary,
     borderRadius: radius.md,

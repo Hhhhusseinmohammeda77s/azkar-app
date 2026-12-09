@@ -4,8 +4,8 @@
 import React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, radius, spacing, typography } from '@/constants/theme';
-import { glassStyles } from '@/utils/glassStyles';
+import { radius, spacing, typography, type Colors } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/useAppTheme';
 import type { UpdateStatus } from '@/hooks/useUpdates';
 
 interface UpdateCheckRowProps {
@@ -27,6 +27,8 @@ const STATUS_LABELS: Record<UpdateStatus, string> = {
 };
 
 const UpdateCheckRow: React.FC<UpdateCheckRowProps> = React.memo(({ status, errorMessage, onPress }) => {
+  const { colors, glassStyles, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
   const isLoading = status === 'checking' || status === 'downloading' || status === 'reloading';
   const isDisabled = status === 'unavailable' || isLoading;
   const isAvailable = status === 'available';
@@ -45,14 +47,15 @@ const UpdateCheckRow: React.FC<UpdateCheckRowProps> = React.memo(({ status, erro
       onPress={onPress}
       disabled={isDisabled}
       accessibilityRole="button"
-      accessibilityLabel="التحقق من التحديثات"
+      accessibilityLabel={`التحقق من التحديثات: ${STATUS_LABELS[status]}`}
+      accessibilityHint={isDisabled ? undefined : isAvailable ? 'ينزل التحديث ثم يعيد تشغيل التطبيق' : 'يبحث عن تحديث جديد للتطبيق'}
       accessibilityState={{ disabled: isDisabled, busy: isLoading }}
     >
       <View style={styles.titleContainer}>
         {isLoading ? (
           <ActivityIndicator size="small" color={colors.primary} />
         ) : (
-          <Ionicons name={iconName} size={22} color={statusColor} />
+          <Ionicons accessible={false} name={iconName} size={22} color={statusColor} />
         )}
         <Text style={styles.title}>التحقق من التحديثات</Text>
       </View>
@@ -61,7 +64,7 @@ const UpdateCheckRow: React.FC<UpdateCheckRowProps> = React.memo(({ status, erro
           {STATUS_LABELS[status]}
         </Text>
         {!isLoading && status !== 'unavailable' && (
-          <Ionicons
+          <Ionicons accessible={false}
             name={isAvailable ? 'refresh-outline' : 'chevron-back-outline'}
             size={18}
             color={colors.textSecondary}
@@ -81,7 +84,7 @@ UpdateCheckRow.displayName = 'UpdateCheckRow';
 
 export default UpdateCheckRow;
 
-const styles = StyleSheet.create({
+const createScreenStyles = (colors: Colors) => StyleSheet.create({
   row: {
     padding: spacing.md,
     gap: spacing.sm,

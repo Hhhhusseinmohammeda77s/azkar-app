@@ -14,12 +14,12 @@ import { spacing, radius, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useAuthStore } from '@/store/useAuthStore';
 import { supabase } from '@/utils/supabase';
-import { AUTH_REDIRECT_URL } from '@/utils/authCallback';
+import { AUTH_REDIRECT_URL, arabicAuthErrorMessage } from '@/utils/authCallback';
 
 const RESEND_COOLDOWN_SECONDS = 60;
 
 const VerifyScreen = () => {
-  const { colors, glassStyles, createStyles } = useAppTheme();
+  const { colors, glassStyles, createStyles, reduceMotion } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const router = useRouter();
   const { email } = useLocalSearchParams<{ email?: string }>();
@@ -61,9 +61,9 @@ const VerifyScreen = () => {
       if (error) throw error;
       setResendMsg('تم إرسال رابط تأكيد جديد إلى بريدك الإلكتروني.');
       setCooldown(RESEND_COOLDOWN_SECONDS);
-    } catch {
+    } catch (error) {
       setResendFailed(true);
-      setResendMsg('تعذر إرسال الرابط. تحقق من الإنترنت وحاول مرة أخرى.');
+      setResendMsg(arabicAuthErrorMessage(error));
     } finally {
       setResendLoading(false);
     }
@@ -74,12 +74,12 @@ const VerifyScreen = () => {
   return (
     <ScrollView contentContainerStyle={styles.scrollContent}>
       <Animated.View
-        entering={FadeInDown.delay(100).springify().damping(15)}
+        entering={reduceMotion ? undefined : FadeInDown.delay(100).springify().damping(15)}
         style={styles.container}
       >
         <View style={[styles.card, glassStyles.glassPanelLg]}>
           <View style={styles.iconCircle}>
-            <Ionicons name="mail-open-outline" size={48} color={colors.secondary} />
+            <Ionicons accessible={false} name="mail-open-outline" size={48} color={colors.secondary} />
           </View>
 
           <Text style={styles.title}>تأكيد البريد الإلكتروني</Text>
@@ -90,7 +90,7 @@ const VerifyScreen = () => {
           </Text>
 
           <View style={styles.noteBox}>
-            <Ionicons name="information-circle-outline" size={16} color={colors.textSecondary} />
+            <Ionicons accessible={false} name="information-circle-outline" size={16} color={colors.textSecondary} />
             <Text style={styles.noteText}>
               إذا لم تجد الرسالة في صندوق الوارد، يرجى التحقق من مجلد الرسائل غير المرغوب فيها (Spam).
             </Text>

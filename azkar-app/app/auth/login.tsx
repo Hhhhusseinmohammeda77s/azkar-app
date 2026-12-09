@@ -22,7 +22,7 @@ import { supabase } from '@/utils/supabase';
 const RESEND_COOLDOWN_SECONDS = 60;
 
 const LoginScreen = () => {
-  const { colors, glassStyles, createStyles } = useAppTheme();
+  const { colors, glassStyles, createStyles, reduceMotion } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const router = useRouter();
   const signIn = useAuthStore((s) => s.signIn);
@@ -127,14 +127,10 @@ const LoginScreen = () => {
       const { error, cancelled } = await signInWithGoogle();
       if (cancelled) return;
       if (error) {
-        setErrorMsg(
-          /[؀-ۿ]/.test(error.message)
-            ? error.message
-            : 'تعذر تسجيل الدخول بجوجل. تحقق من الإنترنت وحاول مرة أخرى.',
-        );
+        setErrorMsg(arabicAuthErrorMessage(error));
       }
-    } catch {
-      setErrorMsg('تعذر تسجيل الدخول بجوجل. تحقق من الإنترنت وحاول مرة أخرى.');
+    } catch (error) {
+      setErrorMsg(arabicAuthErrorMessage(error));
     } finally {
       setGoogleLoading(false);
     }
@@ -147,29 +143,29 @@ const LoginScreen = () => {
     >
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <Animated.View
-          entering={FadeInDown.delay(100).springify().damping(15)}
+          entering={reduceMotion ? undefined : FadeInDown.delay(100).springify().damping(15)}
           style={styles.headerContainer}
         >
           <View style={styles.logoCircle}>
-            <Ionicons name="shield-checkmark" size={32} color={colors.primary} />
+            <Ionicons accessible={false} name="shield-checkmark" size={32} color={colors.primary} />
           </View>
           <Text style={styles.title}>تسجيل الدخول</Text>
           <Text style={styles.subtitle}>احفظ أذكارك وسلسلتك السحابية بأمان تام</Text>
         </Animated.View>
 
         <Animated.View
-          entering={FadeInDown.delay(200).springify().damping(15)}
+          entering={reduceMotion ? undefined : FadeInDown.delay(200).springify().damping(15)}
           style={[styles.formCard, glassStyles.glassPanelLg]}
         >
           {errorMsg && (
             <View style={styles.errorContainer}>
-              <Ionicons name="alert-circle" size={18} color={colors.danger} />
+              <Ionicons accessible={false} name="alert-circle" size={18} color={colors.danger} />
               <Text style={styles.errorText}>{errorMsg}</Text>
             </View>
           )}
           {successMsg && (
             <View style={[styles.errorContainer, styles.successContainer]}>
-              <Ionicons name="checkmark-circle" size={18} color={colors.primary} />
+              <Ionicons accessible={false} name="checkmark-circle" size={18} color={colors.primary} />
               <Text style={[styles.errorText, styles.successText]}>{successMsg}</Text>
             </View>
           )}
@@ -195,7 +191,7 @@ const LoginScreen = () => {
           {/* حقل اسم المستخدم أو البريد */}
           <Text style={styles.inputLabel}>البريد الإلكتروني أو اسم المستخدم</Text>
           <View style={styles.inputContainer}>
-            <Ionicons name="mail-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
+            <Ionicons accessible={false} name="mail-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
             <TextInput
               style={styles.input}
               placeholder="أدخل بريدك الإلكتروني أو اسم المستخدم"
@@ -205,14 +201,21 @@ const LoginScreen = () => {
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="email-address"
+              accessibilityLabel="البريد الإلكتروني أو اسم المستخدم"
             />
           </View>
 
           {/* حقل كلمة المرور */}
           <Text style={styles.inputLabel}>كلمة المرور</Text>
           <View style={styles.inputContainer}>
-            <Pressable onPress={() => setSecureText(!secureText)} hitSlop={10}>
-              <Ionicons
+            <Pressable
+              onPress={() => setSecureText(!secureText)}
+              style={styles.visibilityButton}
+              accessibilityRole="button"
+              accessibilityLabel={secureText ? 'إظهار كلمة المرور' : 'إخفاء كلمة المرور'}
+              accessibilityState={{ checked: !secureText }}
+            >
+              <Ionicons accessible={false}
                 name={secureText ? 'eye-off-outline' : 'eye-outline'}
                 size={18}
                 color={colors.textSecondary}
@@ -228,8 +231,9 @@ const LoginScreen = () => {
               secureTextEntry={secureText}
               autoCapitalize="none"
               autoCorrect={false}
+              accessibilityLabel="كلمة المرور"
             />
-            <Ionicons name="lock-closed-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
+            <Ionicons accessible={false} name="lock-closed-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
           </View>
 
           <Pressable
@@ -252,6 +256,7 @@ const LoginScreen = () => {
             ]}
             onPress={handleLogin}
             disabled={loading || resendLoading}
+            accessibilityRole="button"
           >
             {loading ? (
               <ActivityIndicator color={colors.background} />
@@ -272,7 +277,7 @@ const LoginScreen = () => {
 
         {/* فواصل وخيارات بديلة */}
         <Animated.View
-          entering={FadeInDown.delay(300).springify().damping(15)}
+          entering={reduceMotion ? undefined : FadeInDown.delay(300).springify().damping(15)}
           style={styles.actionsContainer}
         >
           <Text style={styles.dividerText}>أو</Text>
@@ -292,7 +297,7 @@ const LoginScreen = () => {
               <ActivityIndicator color={colors.secondary} />
             ) : (
               <>
-                <Ionicons name="logo-google" size={18} color={colors.secondary} />
+                <Ionicons accessible={false} name="logo-google" size={18} color={colors.secondary} />
                 <Text style={styles.btnGoogleText}>تسجيل سريع بحساب Google</Text>
               </>
             )}
@@ -308,7 +313,7 @@ const LoginScreen = () => {
             disabled={loading || resetLoading}
           >
             <Text style={styles.btnSkipText}>تخطي، واستخدام التطبيق بدون حساب</Text>
-            <Ionicons name="arrow-back" size={16} color={colors.textSecondary} />
+            <Ionicons accessible={false} name="arrow-back" size={16} color={colors.textSecondary} />
           </Pressable>
         </Animated.View>
       </ScrollView>
@@ -409,7 +414,15 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     marginLeft: spacing.xs,
   },
   eyeIcon: {
-    marginRight: spacing.xs,
+    marginRight: 0,
+  },
+  visibilityButton: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: -spacing.sm,
+    marginRight: -spacing.sm,
   },
   input: {
     flex: 1,
@@ -439,7 +452,9 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   forgotPasswordButton: {
     alignSelf: 'flex-start',
-    paddingVertical: spacing.sm,
+    minHeight: 48,
+    minWidth: 48,
+    justifyContent: 'center',
   },
   forgotPasswordText: {
     fontFamily: typography.fonts.ui,
@@ -492,7 +507,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.xs,
-    paddingVertical: spacing.sm,
+    minHeight: 48,
+    minWidth: 48,
   },
   btnSkipText: {
     fontFamily: typography.fonts.uiBold,

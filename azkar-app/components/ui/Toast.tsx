@@ -85,7 +85,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }): Reac
               },
             ]}
           >
-            <Ionicons name={icon} size={22} color={accentColor} />
+            <Ionicons name={icon} size={22} color={accentColor} accessible={false} />
             <Text style={[styles.message, { color: colors.textPrimary }]}>
               {toast.message}
             </Text>

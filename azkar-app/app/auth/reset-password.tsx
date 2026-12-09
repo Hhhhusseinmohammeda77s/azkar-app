@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { radius, spacing, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
@@ -21,6 +21,8 @@ export default function ResetPasswordScreen() {
   const { colors, glassStyles, createStyles } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const router = useRouter();
+  const { recovery } = useLocalSearchParams<{ recovery?: string }>();
+  const isRecoveryRedirect = recovery === '1';
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [loading, setLoading] = useState(false);
@@ -28,6 +30,10 @@ export default function ResetPasswordScreen() {
   const [succeeded, setSucceeded] = useState(false);
 
   const handleUpdatePassword = async () => {
+    if (!isRecoveryRedirect) {
+      setMessage('افتح رابط إعادة تعيين كلمة المرور من بريدك الإلكتروني أولًا.');
+      return;
+    }
     if (password.length < 6) {
       setMessage('كلمة المرور يجب أن لا تقل عن 6 أحرف');
       return;
@@ -40,6 +46,12 @@ export default function ResetPasswordScreen() {
     setLoading(true);
     setMessage(null);
     try {
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!session) {
+        setMessage('انتهت جلسة إعادة التعيين. افتح رابطًا جديدًا من بريدك الإلكتروني.');
+        return;
+      }
       const { error } = await supabase.auth.updateUser({ password });
       if (error) throw error;
       setSucceeded(true);
@@ -58,7 +70,7 @@ export default function ResetPasswordScreen() {
     >
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <View style={[styles.card, glassStyles.glassPanelLg]}>
-          <Ionicons name="lock-open-outline" size={40} color={colors.primary} />
+          <Ionicons accessible={false} name="lock-open-outline" size={40} color={colors.primary} />
           <Text style={styles.title}>إعادة تعيين كلمة المرور</Text>
           <Text style={styles.description}>
             افتح هذه الشاشة من الرابط المرسل إلى بريدك، ثم اختر كلمة مرور جديدة.
@@ -70,6 +82,8 @@ export default function ResetPasswordScreen() {
               <TextInput
                 style={styles.input}
                 value={password}
+                accessibilityLabel="كلمة المرور الجديدة"
+                accessibilityHint="ستة أحرف على الأقل"
                 onChangeText={setPassword}
                 secureTextEntry
                 autoCapitalize="none"
@@ -81,6 +95,7 @@ export default function ResetPasswordScreen() {
               <TextInput
                 style={styles.input}
                 value={confirmation}
+                accessibilityLabel="تأكيد كلمة المرور الجديدة"
                 onChangeText={setConfirmation}
                 secureTextEntry
                 autoCapitalize="none"
@@ -88,12 +103,22 @@ export default function ResetPasswordScreen() {
                 placeholder="أعد كتابة كلمة المرور"
                 placeholderTextColor={colors.textSecondary}
               />
-              <Pressable style={styles.button} onPress={handleUpdatePassword} disabled={loading}>
+              <Pressable
+                style={styles.button}
+                onPress={handleUpdatePassword}
+                disabled={loading}
+                accessibilityRole="button"
+              >
                 {loading ? <ActivityIndicator color={colors.background} /> : <Text style={styles.buttonText}>حفظ كلمة المرور</Text>}
               </Pressable>
             </>
           )}
-          <Pressable style={styles.backButton} onPress={() => router.replace('/auth/login')} disabled={loading}>
+          <Pressable
+            style={styles.backButton}
+            onPress={() => router.replace('/auth/login')}
+            disabled={loading}
+            accessibilityRole="button"
+          >
             <Text style={styles.backText}>العودة لتسجيل الدخول</Text>
           </Pressable>
         </View>
@@ -170,7 +195,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: typography.sizes.base,
     color: colors.background,
   },
-  backButton: { padding: spacing.md },
+  backButton: { minHeight: 48, minWidth: 48, paddingHorizontal: spacing.md, justifyContent: 'center' },
   backText: {
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.sm,

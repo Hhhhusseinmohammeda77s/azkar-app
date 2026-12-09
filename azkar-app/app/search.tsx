@@ -12,8 +12,10 @@ import {
   TextInput,
   StyleSheet,
   Pressable,
+  ScrollView,
 } from 'react-native';
 import { createMMKV } from 'react-native-mmkv';
+import { loadOwnedValue, saveOwnedValue } from '@/utils/localOwnerStorage';
 import { Ionicons } from '@expo/vector-icons';
 import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -23,6 +25,7 @@ import { useAppTheme } from '@/hooks/useAppTheme';
 import { getGroupByCategory } from '@/constants/groups';
 import { useCustomZekrStore } from '@/store/useCustomZekrStore';
 import { getAllCategories } from '@/utils/athkarHelpers';
+import { useMomentClock, useMomentSettings } from '@/utils/moments';
 import {
   searchCategories,
   searchZekrText,
@@ -37,14 +40,16 @@ import { SearchZekrCard } from '@/components/ui/SearchZekrCard';
 import { pluralize } from '@/utils/pluralize';
 
 // ─── MMKV Storage for search history ─────────────────────────────
+// BH2-10: owner-scoped like favorites/custom data — account B must not see
+// account A's search terms. loadOwnedValue migrates the legacy plain key.
 const searchHistoryStorage = createMMKV({ id: 'search-history-storage' });
-const SEARCH_HISTORY_KEY = 'searchHistory';
+export const SEARCH_HISTORY_KEY = 'searchHistory';
 const MAX_HISTORY = 5;
 
 const loadSearchHistory = (): string[] => {
   try {
-    const stored = searchHistoryStorage.getString(SEARCH_HISTORY_KEY);
-    return stored ? JSON.parse(stored) : [];
+    const stored = loadOwnedValue<string[]>(searchHistoryStorage, SEARCH_HISTORY_KEY, []);
+    return Array.isArray(stored) ? stored : [];
   } catch {
     return [];
   }
@@ -52,7 +57,7 @@ const loadSearchHistory = (): string[] => {
 
 const saveSearchHistory = (history: string[]) => {
   try {
-    searchHistoryStorage.set(SEARCH_HISTORY_KEY, JSON.stringify(history));
+    saveOwnedValue(searchHistoryStorage, SEARCH_HISTORY_KEY, history);
   } catch {
     // Ignore errors
   }
@@ -84,7 +89,9 @@ const SearchScreen = () => {
   }, []);
 
   const trimmedQuery = query.trim();
-  const currentMoment = getSearchMoment();
+  const now = useMomentClock();
+  useMomentSettings();
+  const currentMoment = getSearchMoment(now);
 
   // ─── النتائج — تُحسب فقط عند تغير الاستعلام ────────────────
   const { categoryResults, zekrResults, allCategories } = useMemo(() => {
@@ -92,18 +99,21 @@ const SearchScreen = () => {
       return {
         categoryResults: [] as string[],
         zekrResults: [] as ZekrSearchResult[],
-        allCategories: getAllCategories(),
+        allCategories: Array.from(new Set([
+          ...getAllCategories(),
+          ...Object.entries(customAthkar).filter(([id]) => !deletedAthkar[id]).map(([, zekr]) => zekr.category),
+        ])),
       };
     }
-    const rawZekrResults = searchZekrText(trimmedQuery, ZEKR_RESULT_LIMIT, {
+    const rawZekrResults = searchZekrText(trimmedQuery, Number.MAX_SAFE_INTEGER, {
       customAthkar,
       editedAthkar,
       deletedAthkar,
     });
     // Sort zekr results by moment (current ward first)
-    const sortedZekrResults = sortByMoment(rawZekrResults, currentMoment);
+    const sortedZekrResults = sortByMoment(rawZekrResults, currentMoment).slice(0, ZEKR_RESULT_LIMIT);
     return {
-      categoryResults: searchCategories(trimmedQuery),
+      categoryResults: searchCategories(trimmedQuery, { customAthkar, deletedAthkar }),
       zekrResults: sortedZekrResults,
       allCategories: [] as string[],
     };
@@ -215,9 +225,9 @@ const SearchScreen = () => {
             accessibilityRole="button"
           >
             <View style={styles.historyRow}>
-              <Ionicons name="time-outline" size={20} color={colors.textSecondary} />
+              <Ionicons accessible={false} name="time-outline" size={20} color={colors.textSecondary} />
               <Text style={styles.historyText}>{item.title}</Text>
-              <Ionicons
+              <Ionicons accessible={false}
                 name="chevron-back-outline"
                 size={20}
                 color={colors.textSecondary}
@@ -274,7 +284,7 @@ const SearchScreen = () => {
     <SafeAreaView style={styles.container} edges={['bottom']}>
       {/* ─── حقل البحث ─── */}
       <View style={[styles.searchBar, glassStyles.glassPanel]}>
-        <Ionicons
+        <Ionicons accessible={false}
           name="search-outline"
           size={22}
           color={colors.secondary}
@@ -294,12 +304,12 @@ const SearchScreen = () => {
         {query.length > 0 && (
           <Pressable
             onPress={handleClearQuery}
-            hitSlop={10}
+            style={({ pressed }) => [styles.clearQueryButton, pressed && { opacity: 0.7 }]}
             accessible={true}
             accessibilityLabel="مسح البحث"
             accessibilityRole="button"
           >
-            <Ionicons
+            <Ionicons accessible={false}
               name="close-circle"
               size={22}
               color={colors.textSecondary}
@@ -310,8 +320,8 @@ const SearchScreen = () => {
 
       {/* ─── النتائج / الحالة الفارغة ─── */}
       {trimmedQuery.length > 0 && !hasResults ? (
-        <View style={styles.emptyContainer}>
-          <Ionicons
+        <ScrollView contentContainerStyle={styles.emptyContainer} keyboardShouldPersistTaps="handled">
+          <Ionicons accessible={false}
             name="search-outline"
             size={64}
             color={colors.textSecondary}
@@ -337,11 +347,16 @@ const SearchScreen = () => {
             </View>
           )}
           {noResultsSuggestions.length === 0 && (
-            <Text style={styles.emptySubtitle}>
-              أو تصفح فئة <Text style={{ color: colors.primary }}>أذكار الصباح</Text>
-            </Text>
+            <Pressable
+              onPress={() => handleCategoryPress('أذكار الصباح')}
+              accessibilityRole="button"
+              accessibilityLabel="فتح فئة أذكار الصباح"
+              style={styles.morningLink}
+            >
+              <Text style={styles.morningLinkText}>تصفح أذكار الصباح</Text>
+            </Pressable>
           )}
-        </View>
+        </ScrollView>
       ) : (
         <FlashList
           data={listItems}
@@ -386,6 +401,12 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     borderRadius: radius.md,
     gap: spacing.sm,
   },
+  clearQueryButton: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   searchInput: {
     flex: 1,
     fontFamily: typography.fonts.ui,
@@ -409,7 +430,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     marginBottom: spacing.sm,
   },
   emptyContainer: {
-    flex: 1,
+    flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: spacing.xl,
@@ -431,6 +452,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     textAlign: 'center',
   },
   historyItem: {
+    minHeight: 48,
+    justifyContent: 'center',
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
     borderRadius: radius.md,
@@ -474,7 +497,21 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     color: colors.textPrimary,
     textAlign: 'auto',
   },
+  morningLink: {
+    minHeight: 48,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+    marginTop: spacing.sm,
+  },
+  morningLinkText: {
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.base,
+    color: colors.primary,
+    textAlign: 'center',
+  },
   clearHistoryButton: {
+    minHeight: 48,
+    justifyContent: 'center',
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
     alignSelf: 'center',

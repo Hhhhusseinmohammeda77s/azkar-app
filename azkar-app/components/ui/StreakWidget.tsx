@@ -1,12 +1,14 @@
 // components/ui/StreakWidget.tsx
 // ملخص هادئ للسلسلة والاستمرار ويوم السماح.
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState, useCallback } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { spacing, radius, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { useStreakStore } from '@/store/useStreakStore';
+import { useStreakStore, getTodayString } from '@/store/useStreakStore';
+import { useFocusEffect } from 'expo-router';
+import { useMomentClock } from '@/utils/moments';
 import { pluralize } from '@/utils/pluralize';
 
 const DAY_ABBREVIATIONS: Record<string, string> = {
@@ -31,19 +33,24 @@ export const StreakWidget = React.memo(() => {
   const getWeeklyData = useStreakStore((state) => state.getWeeklyData);
   const getStreakStrength = useStreakStore((state) => state.getStreakStrength);
   const getGraceStatus = useStreakStore((state) => state.getGraceStatus);
-  const weeklyData = useMemo(() => getWeeklyData(), [completionHistory, getWeeklyData]);
+  const now = useMomentClock();
+  const [today, setToday] = useState(getTodayString);
+  useFocusEffect(useCallback(() => {
+    setToday(getTodayString());
+  }, [now]));
+  const weeklyData = useMemo(() => getWeeklyData(), [completionHistory, getWeeklyData, today]);
   const strength = useMemo(
     () => getStreakStrength(),
-    [completionHistory, getStreakStrength],
+    [completionHistory, getStreakStrength, today],
   );
-  const grace = useMemo(() => getGraceStatus(), [graceUsedDates, getGraceStatus]);
+  const grace = useMemo(() => getGraceStatus(), [graceUsedDates, getGraceStatus, today]);
 
   return (
     <View style={[styles.container, glassStyles.glassPanelLg]}>
       <View style={styles.topRow}>
         <View style={styles.titleContainer}>
           <View style={styles.titleRow}>
-            <Ionicons name="flame-outline" size={24} color={colors.secondary} />
+            <Ionicons accessible={false} name="flame-outline" size={24} color={colors.secondary} />
             <Text style={styles.title}>سلسلتك</Text>
           </View>
           <Text style={styles.longestText}>

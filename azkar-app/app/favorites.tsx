@@ -43,11 +43,13 @@ export default function FavoritesScreen() {
 
   const renderEmptyComponent = () => (
     <View style={styles.emptyContainer}>
-      <Ionicons name="star-outline" size={64} color={colors.surfaceHighlight} />
+      <Ionicons accessible={false} name="star-outline" size={64} color={colors.surfaceHighlight} />
       <Text style={styles.emptyText}>لا أذكار محفوظة بعد</Text>
-      <Text style={styles.emptySubtitle}>
-        انقر ★ على أي ذكر لحفظه هنا
-      </Text>
+      <View style={styles.emptyInstruction}>
+        <Text style={styles.emptySubtitle}>انقر</Text>
+        <Ionicons accessible={false} name="star" size={20} color={colors.secondary} />
+        <Text style={styles.emptySubtitle}>على أي ذكر لحفظه هنا</Text>
+      </View>
       <Pressable
         onPress={handleBrowseLibrary}
         style={styles.browseButton}
@@ -97,15 +99,24 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     marginTop: spacing.md,
     textAlign: 'center',
   },
+  emptyInstruction: {
+    flexDirection: 'row-reverse',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: spacing.xs,
+    marginTop: spacing.sm,
+  },
   emptySubtitle: {
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.base,
     color: colors.textSecondary,
-    marginTop: spacing.sm,
     textAlign: 'center',
     lineHeight: typography.sizes.base * typography.lineHeights.ui,
   },
   browseButton: {
+    minHeight: 48,
+    justifyContent: 'center',
     marginTop: spacing.lg,
     paddingHorizontal: spacing.xl,
     paddingVertical: spacing.md,
@@ -115,7 +126,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   browseButtonText: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
-    color: colors.background,
+    color: colors.onAccent,
     textAlign: 'center',
   },
 });

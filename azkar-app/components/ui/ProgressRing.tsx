@@ -35,8 +35,13 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
   const percentage = Math.round(clampedProgress * 100);
 
   return (
-    <View style={[
-      styles.container, 
+    <View
+      accessible={true}
+      accessibilityRole="progressbar"
+      accessibilityLabel="معدل الإتمام"
+      accessibilityValue={{ min: 0, max: 100, now: percentage }}
+      style={[
+      styles.container,
       { width: size, height: size, borderRadius: size / 2 },
       isCompleted ? glows.secondary : glows.primary,
       { borderWidth: 1.5, borderColor: progressColor } // Android glow fix

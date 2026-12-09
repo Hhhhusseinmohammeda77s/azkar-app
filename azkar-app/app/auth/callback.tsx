@@ -22,7 +22,7 @@ import { useAppTheme } from '@/hooks/useAppTheme';
 import { arabicAuthErrorMessage, completeAuthRedirect } from '@/utils/authCallback';
 
 const CallbackScreen = () => {
-  const { colors, glassStyles, createStyles } = useAppTheme();
+  const { colors, glassStyles, createStyles, reduceMotion } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const router = useRouter();
 
@@ -56,7 +56,7 @@ const CallbackScreen = () => {
           if (result === 'signedIn') {
             router.replace('/');
           } else if (result === 'recovery') {
-            router.replace('/auth/reset-password');
+            router.replace({ pathname: '/auth/reset-password', params: { recovery: '1' } });
           } else {
             setErrorMsg('هذا الرابط غير صالح أو منتهٍ. اطلب رابطاً جديداً وحاول مرة أخرى.');
             setProcessing(false);
@@ -101,12 +101,12 @@ const CallbackScreen = () => {
   return (
     <ScrollView contentContainerStyle={styles.scrollContent}>
       <Animated.View
-        entering={FadeInDown.delay(100).springify().damping(15)}
+        entering={reduceMotion ? undefined : FadeInDown.delay(100).springify().damping(15)}
         style={styles.container}
       >
         <View style={[styles.card, glassStyles.glassPanelLg]}>
           <View style={styles.iconCircle}>
-            <Ionicons
+            <Ionicons accessible={false}
               name={errorMsg ? 'alert-circle-outline' : 'mail-open-outline'}
               size={48}
               color={errorMsg ? colors.danger : colors.secondary}

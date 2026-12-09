@@ -29,7 +29,7 @@ export interface CustomZekrState {
 
   // Wave 3 (Toast undo): آخر ذكر محذوف مع عدّ اليوم — في الذاكرة فقط،
   // لأن نافذة التراجع 5 ثوانٍ. FINDING-05: تلتقط أيضًا المفضلة وموضع الترتيب.
-  lastDeleted: { id: string; zekr: Zekr | null; progress: number; wasFavorite: boolean; orderCategory: string | null; orderIndex: number } | null;
+  lastDeleted: { id: string; zekr: Zekr | null; progress: number; wasCompleted: boolean; wasFavorite: boolean; favoriteIndex: number; fontSize: number | undefined; orderCategory: string | null; orderIndex: number } | null;
 
   // Actions
   addCustomZekr: (category: string, zekr: Omit<Zekr, 'category'>) => void;
@@ -38,6 +38,9 @@ export interface CustomZekrState {
   restoreZekr: (id: string) => void;
   restoreAllDeleted: () => void;
   setLocalFontSize: (id: string, size: number) => void;
+  // BH2-02: "افتراضي" must delete the override so the zekr follows later
+  // global font-size changes; pinning the current global size froze it.
+  clearLocalFontSize: (id: string) => void;
   resetCategoryCustomizations: (category: string) => void;
   clearStore: () => void;
   hydrateForOwner: () => void;
@@ -76,6 +79,10 @@ export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
   },
 
   editZekr: (id, changes) => {
+    const existing = id.startsWith('custom-') ? get().customAthkar[id] : undefined;
+    if (typeof changes.count === 'number' && changes.count > 0) {
+      useTasbeehStore.getState().reconcileTargetCount(id, changes.count);
+    }
     if (id.startsWith('custom-')) {
       // تعديل ذكر مخصص مباشرة
       const existing = get().customAthkar[id];
@@ -93,11 +100,13 @@ export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
 
   deleteZekr: (id) => {
     const localFontOverrides = { ...get().localFontOverrides };
+    const fontSize = localFontOverrides[id];
     delete localFontOverrides[id];
     save('localFontOverrides', localFontOverrides);
     // Wave 3 (undo) + FINDING-05: التقط المفضلة وموضع الترتيب قبل الحذف.
     const pref = usePreferenceStore.getState();
     const wasFavorite = pref.favorites.includes(id);
+    const favoriteIndex = pref.favorites.indexOf(id);
     let orderCategory: string | null = null;
     let orderIndex = -1;
     for (const [category, order] of Object.entries(pref.customOrders)) {
@@ -107,8 +116,9 @@ export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
     removeReferencesForIds([id]);
     // Wave 3 (undo): التقط السجل وعدّ اليوم قبل الحذف، ليعيدهما التراجع.
     const progress = useTasbeehStore.getState().getProgress(id);
+    const wasCompleted = useTasbeehStore.getState().isCompleted(id);
     const zekr = id.startsWith('custom-') ? get().customAthkar[id] ?? null : null;
-    const lastDeleted = { id, zekr, progress, wasFavorite, orderCategory, orderIndex };
+    const lastDeleted = { id, zekr, progress, wasCompleted, wasFavorite, favoriteIndex, fontSize, orderCategory, orderIndex };
     removeProgressForIds([id]);
 
     if (id.startsWith('custom-')) {
@@ -128,21 +138,24 @@ export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
   restoreZekr: (id) => {
     const snapshot = get().lastDeleted;
     if (snapshot && snapshot.id === id) {
+      const localFontOverrides = { ...get().localFontOverrides };
+      if (snapshot.fontSize !== undefined) localFontOverrides[id] = snapshot.fontSize;
+      save('localFontOverrides', localFontOverrides);
       if (snapshot.zekr) {
         // ذكر مخصص: أعد السجل إلى customAthkar.
         const customAthkar = { ...get().customAthkar, [id]: snapshot.zekr };
         save('customAthkar', customAthkar);
-        set({ customAthkar, lastDeleted: null });
+        set({ customAthkar, localFontOverrides, lastDeleted: null });
       } else {
         // ذكر أصلي: ألغِ إخفاءه.
         const updated = { ...get().deletedAthkar };
         delete updated[id];
         save('deletedAthkar', updated);
-        set({ deletedAthkar: updated, lastDeleted: null });
+        set({ deletedAthkar: updated, localFontOverrides, lastDeleted: null });
       }
-      useTasbeehStore.getState().restoreProgress(id, snapshot.progress);
+      useTasbeehStore.getState().restoreProgress(id, snapshot.progress, snapshot.wasCompleted);
       // FINDING-05: أعد المفضلة وموضع الترتيب أيضًا.
-      usePreferenceStore.getState().restoreReferences(id, snapshot.wasFavorite, snapshot.orderCategory, snapshot.orderIndex);
+      usePreferenceStore.getState().restoreReferences(id, snapshot.wasFavorite, snapshot.orderCategory, snapshot.orderIndex, snapshot.favoriteIndex);
       return;
     }
     // احتياطي: إلغاء إخفاء ذكر أصلي حُذف قبل وجود اللقطة.
@@ -159,6 +172,14 @@ export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
 
   setLocalFontSize: (id, size) => {
     const updated = { ...get().localFontOverrides, [id]: size };
+    save('localFontOverrides', updated);
+    set({ localFontOverrides: updated });
+  },
+
+  clearLocalFontSize: (id) => {
+    const updated = { ...get().localFontOverrides };
+    if (!(id in updated)) return;
+    delete updated[id];
     save('localFontOverrides', updated);
     set({ localFontOverrides: updated });
   },

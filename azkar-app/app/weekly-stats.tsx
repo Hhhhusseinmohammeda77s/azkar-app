@@ -1,13 +1,15 @@
 // app/weekly-stats.tsx
 // آخر سبعة أيام: الصباح والمساء والنوم مستقلة، واليوم الجزئي ظاهر.
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState, useCallback } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { spacing, radius, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useStreakStore, getTodayString } from '@/store/useStreakStore';
+import { useFocusEffect } from 'expo-router';
+import { useMomentClock } from '@/utils/moments';
 import { pluralize } from '@/utils/pluralize';
 
 const DAY_ABBREVIATIONS: Record<string, string> = {
@@ -27,7 +29,12 @@ const WeeklyStatsScreen = () => {
   const styles = createStyles(createScreenStyles);
   const completionHistory = useStreakStore((state) => state.completionHistory);
   const getWeeklyStats = useStreakStore((state) => state.getWeeklyStats);
-  const stats = useMemo(() => getWeeklyStats(), [completionHistory, getWeeklyStats]);
+  const now = useMomentClock();
+  const [today, setToday] = useState(getTodayString);
+  useFocusEffect(useCallback(() => {
+    setToday(getTodayString());
+  }, [now]));
+  const stats = useMemo(() => getWeeklyStats(), [completionHistory, getWeeklyStats, today]);
   const previousWeek = stats.previousWeek;
   const wardsDifference = previousWeek ? stats.completedWards - previousWeek.completedWards : 0;
   const daysDifference = previousWeek ? stats.completedDays - previousWeek.completedDays : 0;
@@ -49,13 +56,13 @@ const WeeklyStatsScreen = () => {
 
         <View style={styles.summaryRow}>
           <View style={[styles.summaryCard, glassStyles.glassPanel]}>
-            <Ionicons name="checkbox-outline" size={24} color={colors.primary} />
+            <Ionicons accessible={false} name="checkbox-outline" size={24} color={colors.primary} />
             <Text style={styles.summaryNumber}>{pluralize(stats.completedWards, wardForms)} / 21</Text>
             <Text style={styles.summaryLabel}>أوراد مكتملة</Text>
             <Text style={styles.definition}>كل صباح ومساء ونوم = ورد مستقل.</Text>
           </View>
           <View style={[styles.summaryCard, glassStyles.glassPanel]}>
-            <Ionicons name="calendar-outline" size={24} color={colors.secondary} />
+            <Ionicons accessible={false} name="calendar-outline" size={24} color={colors.secondary} />
             <Text style={styles.summaryNumber}>{pluralize(stats.completedDays, dayForms)} / 7</Text>
             <Text style={styles.summaryLabel}>أيام مكتملة</Text>
             <Text style={styles.definition}>اليوم المكتمل = ورد الصباح + ورد المساء.</Text>
@@ -69,6 +76,7 @@ const WeeklyStatsScreen = () => {
               <View
                 key={day.date}
                 style={styles.chartDay}
+                accessible={true}
                 accessibilityLabel={`${day.dayLabel}: ${pluralize(day.completedWards, wardForms)}؛ الصباح ${day.morning ? 'مكتمل' : 'لم يكتمل'}، المساء ${day.evening ? 'مكتمل' : 'لم يكتمل'}، النوم ${day.sleep ? 'مكتمل' : 'لم يكتمل'}`}
               >
                 <Text style={styles.wardCount}>{day.completedWards}</Text>
@@ -83,7 +91,7 @@ const WeeklyStatsScreen = () => {
                     ]}
                   />
                 </View>
-                <Text style={[styles.dayLabel, day.date === getTodayString() && styles.todayLabel]}>
+                <Text style={[styles.dayLabel, day.date === today && styles.todayLabel]}>
                   {DAY_ABBREVIATIONS[day.dayLabel]}
                 </Text>
                 <Text style={styles.dayState}>{day.completed ? 'مكتمل' : day.partial ? 'جزئي' : '—'}</Text>
@@ -106,7 +114,7 @@ const WeeklyStatsScreen = () => {
         </View>
 
         <View style={[styles.bestDayCard, glassStyles.glassPanel]}>
-          <Ionicons name="trophy-outline" size={28} color={colors.secondary} />
+          <Ionicons accessible={false} name="trophy-outline" size={28} color={colors.secondary} />
           <View style={styles.bestDayTextContainer}>
             <Text style={styles.bestDayLabel}>أفضل يوم هذا الأسبوع</Text>
             <Text style={styles.bestDayName}>
@@ -127,7 +135,7 @@ const WeeklyStatsScreen = () => {
           {previousWeek ? (
             <>
               <View style={styles.trendRow}>
-                <Ionicons name={trendIcon} size={24} color={trendColor} />
+                <Ionicons accessible={false} name={trendIcon} size={24} color={trendColor} />
                 <Text style={[styles.trendLabel, { color: trendColor }]}>{trendLabel}</Text>
               </View>
               <View style={styles.comparisonRow}>
@@ -155,9 +163,9 @@ const WeeklyStatsScreen = () => {
             </>
           ) : (
             <View style={styles.emptyComparison}>
-              <Ionicons name="time-outline" size={36} color={colors.textSecondary} />
-              <Text style={styles.emptyTitle}>لا توجد بيانات للأسبوع السابق بعد</Text>
-              <Text style={styles.emptyDescription}>ستظهر المقارنة عندما يحتوي سجلك على نشاط في الأيام السبعة السابقة.</Text>
+              <Ionicons accessible={false} name="time-outline" size={36} color={colors.textSecondary} />
+              <Text style={styles.emptyTitle}>مقارنة الأسبوع السابق غير متاحة بعد</Text>
+              <Text style={styles.emptyDescription}>ستظهر المقارنة عندما تقع الأيام السبعة السابقة كاملة ضمن فترة استخدامك المسجلة.</Text>
             </View>
           )}
         </View>

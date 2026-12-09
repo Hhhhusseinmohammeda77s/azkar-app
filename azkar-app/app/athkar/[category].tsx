@@ -43,6 +43,7 @@ const AthkarScreen = () => {
   const restoreZekr       = useCustomZekrStore((s) => s.restoreZekr);
   const { showToast }     = useToast();
   const setLocalFontSize  = useCustomZekrStore((s) => s.setLocalFontSize);
+  const clearLocalFontSize = useCustomZekrStore((s) => s.clearLocalFontSize);
   const resetCategoryCustomizations = useCustomZekrStore((s) => s.resetCategoryCustomizations);
 
   const [selectedZekrId, setSelectedZekrId] = useState<string | null>(null);
@@ -310,8 +311,10 @@ const AthkarScreen = () => {
     setSelectedZekrId(null);
     setEditModalVisible(true);
   };
+  // BH2-02: "افتراضي" means NO override exists — not an override that happens
+  // to equal the current global size (that froze the zekr when the global size changed).
   const defaultActive = selectedZekrId !== null &&
-    (localFontOverrides[selectedZekrId] ?? globalSize) === globalSize;
+    localFontOverrides[selectedZekrId] === undefined;
 
   const categoryControls = (
     <View style={styles.headerRow}>
@@ -320,15 +323,17 @@ const AthkarScreen = () => {
           onPress={openAdd}
           style={({ pressed }) => [styles.addBtn, pressed && { opacity: 0.7 }]}
           accessibilityLabel="إضافة ذكر جديد"
+          accessibilityRole="button"
         >
-          <Ionicons name="add-circle-outline" size={28} color={colors.primary} />
+          <Ionicons accessible={false} name="add-circle-outline" size={28} color={colors.primary} />
         </Pressable>
         <Pressable
           onPress={handleResetCategoryCustomizations}
           style={({ pressed }) => [styles.addBtn, pressed && { opacity: 0.7 }]}
           accessibilityLabel="استعادة الافتراضي للفئة"
+          accessibilityRole="button"
         >
-          <Ionicons name="refresh-outline" size={26} color={colors.textSecondary} />
+          <Ionicons accessible={false} name="refresh-outline" size={26} color={colors.textSecondary} />
         </Pressable>
       </View>
       <Text style={styles.progressText}>
@@ -436,7 +441,7 @@ const AthkarScreen = () => {
                 accessibilityRole="button"
                 accessibilityLabel="استعادة حجم الخط الافتراضي لهذا الذكر"
                 accessibilityState={{ selected: defaultActive }}
-                onPress={() => setLocalFontSize(selectedZekrId, globalSize)}
+                onPress={() => clearLocalFontSize(selectedZekrId)}
                 style={[styles.fontPill, defaultActive && styles.fontPillActive]}
               >
                 <Text style={[styles.fontPillText, defaultActive && styles.fontPillTextActive]}>افتراضي</Text>
@@ -479,7 +484,7 @@ const SheetRow: React.FC<SheetRowProps> = ({ icon, label, onPress, danger }) => 
       onPress={onPress}
       style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: colors.neutralSurfacePressed }]}
     >
-      <Ionicons
+      <Ionicons accessible={false}
         name={icon as never}
         size={22}
         color={danger ? colors.dangerText : colors.textSecondary}
@@ -501,7 +506,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: spacing.sm,
   },
-  addBtn: { padding: spacing.xs },
+  addBtn: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   progressText: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
@@ -537,6 +542,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: typography.sizes.base, textAlign: 'center',
   },
   homeButton: {
+    minHeight: 48,
+    justifyContent: 'center',
     marginTop: spacing.lg,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
@@ -544,7 +551,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     borderRadius: radius.md,
   },
   homeButtonText: {
-    color: colors.background,
+    color: colors.onAccent,
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
   },
@@ -599,6 +606,10 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     paddingVertical: spacing.md,
   },
   fontPill: {
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.full,

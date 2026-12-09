@@ -83,7 +83,7 @@ const parseZekrText = (text: string, isQuran: boolean): TextSegment[] => {
 
 export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
   ({ zekr, onManage, localFontSize, highlighted = false }) => {
-    const { colors, glows, glassStyles, createStyles } = useAppTheme();
+    const { colors, glows, glassStyles, createStyles, reduceMotion } = useAppTheme();
     const styles = createStyles(createScreenStyles);
     const globalFontSize = useSettingsStore((state) => state.athkarFontSize);
     const athkarFontSize = localFontSize ?? globalFontSize;
@@ -103,17 +103,20 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
     const ringScale = useSharedValue(1);
 
     useEffect(() => {
-      progress.value = withSpring(zekr.currentCount / targetCount, {
+      const nextProgress = zekr.currentCount / targetCount;
+      progress.value = reduceMotion ? nextProgress : withSpring(nextProgress, {
         damping: 14,
         stiffness: 120,
       });
-      if (zekr.isCompleted) {
+      if (reduceMotion) {
+        ringScale.value = 1;
+      } else if (zekr.isCompleted) {
         ringScale.value = withSequence(
           withSpring(1.15, { damping: 10 }),
           withSpring(1, { damping: 12 })
         );
       }
-    }, [zekr.currentCount, zekr.isCompleted, targetCount, progress, ringScale]);
+    }, [zekr.currentCount, zekr.isCompleted, targetCount, progress, ringScale, reduceMotion]);
 
     const handlePressIn = useCallback(() => {
       if (zekr.isCompleted) return;
@@ -147,7 +150,7 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
     const handleFavoritePress = useCallback((e: import('react-native').GestureResponderEvent) => {
       e.stopPropagation();
       toggleFavorite(zekr.id);
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }, [toggleFavorite, zekr.id]);
 
     const animatedProps = useAnimatedProps(() => ({
@@ -179,7 +182,11 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
           pressed && !zekr.isCompleted && { opacity: 0.95 },
         ]}
         accessible={true}
-        accessibilityLabel={`${cleanSegmentText(zekr.zekr).slice(0, 40)}، ${zekr.currentCount} من ${targetCount}`}
+        // BH2-12: for unknown-count zekr the visual counter shows "—"; the
+        // label must not announce "X من 1" for the same zekr.
+        accessibilityLabel={`ذكر: ${cleanSegmentText(zekr.zekr)}. ${typeof zekr.count === 'number' && zekr.count > 0 ? `${zekr.currentCount} من ${targetCount}` : 'العدد غير محدد'}${zekr.isCompleted ? '، مكتمل' : ''}`}
+        accessibilityHint={zekr.isCompleted ? undefined : 'انقر للعد، أو انقر مطولًا لإدارة الذكر'}
+        accessibilityState={{ checked: zekr.isCompleted }}
         accessibilityRole="button"
       >
         {onManage && (
@@ -190,9 +197,9 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
             }}
             style={styles.menuButton}
             accessibilityRole="button"
-            accessibilityLabel="إدارة الذكر"
+            accessibilityLabel={`إدارة الذكر: ${cleanSegmentText(zekr.zekr).slice(0, 60)}${cleanSegmentText(zekr.zekr).length > 60 ? '…' : ''}`}
           >
-            <Ionicons name="ellipsis-horizontal" size={20} color={colors.textSecondary} />
+            <Ionicons accessible={false} name="ellipsis-horizontal" size={20} color={colors.textSecondary} />
           </Pressable>
         )}
         <View style={styles.textContent}>
@@ -213,7 +220,7 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
                     },
                   ]}
                   selectable={true}
-                  accessible={true}
+                  accessible={false}
                   accessibilityRole="text"
                 >
                   {seg.text}
@@ -237,7 +244,7 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
                     },
                   ]}
                   selectable={true}
-                  accessible={true}
+                  accessible={false}
                   accessibilityRole="text"
                 >
                   {seg.text}
@@ -260,7 +267,7 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
                   },
                 ]}
                 selectable={true}
-                accessible={true}
+                accessible={false}
                 accessibilityRole="text"
               >
                 {seg.text}
@@ -284,10 +291,10 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
             onPress={handleFavoritePress}
             style={styles.favoriteButton}
             hitSlop={12}
-            accessibilityLabel={isFavorited ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}
+            accessibilityLabel={`${isFavorited ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}: ${cleanSegmentText(zekr.zekr).slice(0, 60)}${cleanSegmentText(zekr.zekr).length > 60 ? '…' : ''}`}
             accessibilityRole="button"
           >
-            <Ionicons
+            <Ionicons accessible={false}
               name={isFavorited ? 'star' : 'star-outline'}
               size={18}
               color={isFavorited ? colors.secondary : colors.textSecondary}
@@ -325,12 +332,11 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
             </Svg>
             <View style={styles.counterContent}>
               {zekr.isCompleted ? (
-                <Ionicons name="checkmark" size={22} color={colors.secondary} />
+                <Ionicons accessible={false} name="checkmark" size={22} color={colors.secondary} />
               ) : (
                 <Text
                   style={[styles.counterText, { color: progressColor }]}
-                  accessibilityLiveRegion="polite"
-                  accessibilityValue={{ min: 0, max: targetCount, now: zekr.currentCount }}
+                  accessible={false}
                 >
                   {typeof zekr.count === 'number' && zekr.count > 0
                     ? `${zekr.currentCount}/${targetCount}`
@@ -356,18 +362,22 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   highlightedCard: {
     borderWidth: 2,
     borderColor: colors.secondary,
-    backgroundColor: 'rgba(212, 175, 55, 0.12)',
+    // Light redesign: token instead of the hardcoded gold wash (tell #6).
+    backgroundColor: colors.secondarySurfaceStrong,
   },
   menuButton: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     alignSelf: 'flex-end',
     alignItems: 'center',
     justifyContent: 'center',
   },
   favoriteButton: {
-    padding: spacing.xs,
-    marginLeft: spacing.sm,
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginStart: spacing.sm,
   },
   textContent: {
     paddingVertical: spacing.lg,
@@ -420,7 +430,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     textAlign: 'auto',
     writingDirection: 'rtl',
     fontStyle: 'italic',
-    paddingRight: spacing.sm,
+    paddingEnd: spacing.sm,
   },
   flexSpacer: {
     flex: 1,

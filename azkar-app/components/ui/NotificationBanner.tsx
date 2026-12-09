@@ -83,7 +83,7 @@ export const NotificationBanner: React.FC = () => {
   return (
     <View style={styles.banner}>
       <View style={styles.content}>
-        <Ionicons
+        <Ionicons accessible={false}
           name="notifications-outline"
           size={24}
           color={colors.primary}
@@ -112,7 +112,7 @@ export const NotificationBanner: React.FC = () => {
           accessibilityLabel="إغلاق البانر"
           accessibilityRole="button"
         >
-          <Ionicons
+          <Ionicons accessible={false}
             name="close-outline"
             size={20}
             color={colors.textSecondary}
@@ -161,7 +161,9 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     backgroundColor: colors.primary,
     borderRadius: radius.sm,
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
+    // R3-02: 48dp minimum touch target (WCAG 2.2 AA / Material 3 / HIG).
+    minHeight: 48,
+    justifyContent: 'center',
   },
   enableText: {
     fontFamily: typography.fonts.uiBold,
@@ -170,7 +172,11 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     textAlign: 'center',
   },
   dismissButton: {
-    padding: spacing.xs,
+    // R3-02: 48dp minimum touch target; the close glyph stays centered.
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
     marginRight: spacing.xs,
   },
 });
