@@ -3,7 +3,7 @@ import { createMMKV } from 'react-native-mmkv';
 import { AppState } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import { supabase } from '@/utils/supabase';
-import { AUTH_REDIRECT_URL, arabicAuthErrorMessage, completeAuthRedirect } from '@/utils/authCallback';
+import { AUTH_REDIRECT_URL, arabicAuthErrorMessage, completeAuthRedirect, isGoogleProviderEnabled } from '@/utils/authCallback';
 import { useStreakStore } from './useStreakStore';
 import { useTasbeehStore } from './useTasbeehStore';
 import { useCustomZekrStore } from './useCustomZekrStore';
@@ -309,11 +309,31 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   signInWithGoogle: async () => {
     set({ loading: true });
     try {
+      const googleEnabled = await isGoogleProviderEnabled();
+      if (googleEnabled !== true) {
+        return {
+          error: {
+            name: 'AuthApiError',
+            message: arabicAuthErrorMessage({
+              code: googleEnabled === false ? 'provider_not_enabled' : 'provider_availability_unknown',
+            }),
+            status: googleEnabled === false ? 400 : 0,
+            code: googleEnabled === false ? 'provider_not_enabled' : 'provider_availability_unknown',
+          } as AuthError,
+        };
+      }
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: { redirectTo: AUTH_REDIRECT_URL, skipBrowserRedirect: true },
       });
-      if (error) return { error };
+      if (error) {
+        return {
+          error: {
+            ...error,
+            message: arabicAuthErrorMessage(error),
+          } as AuthError,
+        };
+      }
       if (!data?.url) {
         return {
           error: {

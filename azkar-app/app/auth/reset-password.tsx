@@ -14,7 +14,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { radius, spacing, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { arabicAuthErrorMessage } from '@/utils/authCallback';
+import { arabicAuthErrorMessage, sendFreshAuthLink } from '@/utils/authCallback';
 import { supabase } from '@/utils/supabase';
 
 export default function ResetPasswordScreen() {
@@ -28,10 +28,37 @@ export default function ResetPasswordScreen() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [succeeded, setSucceeded] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetSending, setResetSending] = useState(false);
+  const [needsFreshLink, setNeedsFreshLink] = useState(false);
+  const [freshLinkSent, setFreshLinkSent] = useState(false);
+
+  const handleSendFreshLink = async () => {
+    if (resetSending) return;
+    const email = resetEmail.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setMessage('أدخل بريدك الإلكتروني بصيغة صحيحة لإرسال رابط استعادة جديد.');
+      return;
+    }
+    setResetSending(true);
+    setMessage(null);
+    setFreshLinkSent(false);
+    try {
+      const { error } = await sendFreshAuthLink(email, 'recovery');
+      if (error) throw error;
+      setFreshLinkSent(true);
+      setMessage('تم إرسال رابط استعادة جديد. استخدم أحدث رسالة فقط؛ الروابط السابقة لم تعد تعمل، وتنتهي صلاحية الرابط الجديد بعد ساعة.');
+    } catch (error) {
+      setMessage(arabicAuthErrorMessage(error));
+    } finally {
+      setResetSending(false);
+    }
+  };
 
   const handleUpdatePassword = async () => {
     if (!isRecoveryRedirect) {
       setMessage('افتح رابط إعادة تعيين كلمة المرور من بريدك الإلكتروني أولًا.');
+      setNeedsFreshLink(true);
       return;
     }
     if (password.length < 6) {
@@ -50,6 +77,7 @@ export default function ResetPasswordScreen() {
       if (sessionError) throw sessionError;
       if (!session) {
         setMessage('انتهت جلسة إعادة التعيين. افتح رابطًا جديدًا من بريدك الإلكتروني.');
+        setNeedsFreshLink(true);
         return;
       }
       const { error } = await supabase.auth.updateUser({ password });
@@ -58,6 +86,12 @@ export default function ResetPasswordScreen() {
       setMessage('تم تغيير كلمة المرور بنجاح.');
     } catch (error) {
       setMessage(arabicAuthErrorMessage(error));
+      if (error && typeof error === 'object' && 'code' in error) {
+        const { code } = error as { code?: unknown };
+        if (code === 'session_not_found' || code === 'session_expired' || code === 'otp_expired') {
+          setNeedsFreshLink(true);
+        }
+      }
     } finally {
       setLoading(false);
     }
@@ -108,9 +142,38 @@ export default function ResetPasswordScreen() {
                 onPress={handleUpdatePassword}
                 disabled={loading}
                 accessibilityRole="button"
+                accessibilityLabel="حفظ كلمة المرور الجديدة"
               >
                 {loading ? <ActivityIndicator color={colors.background} /> : <Text style={styles.buttonText}>حفظ كلمة المرور</Text>}
               </Pressable>
+              {needsFreshLink && (
+                <>
+                  <Text style={styles.label}>البريد الإلكتروني</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={resetEmail}
+                    accessibilityLabel="البريد الإلكتروني لإرسال رابط استعادة جديد"
+                    onChangeText={setResetEmail}
+                    editable={!resetSending}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="email-address"
+                    textContentType="emailAddress"
+                    autoComplete="email"
+                    placeholder="أدخل بريدك الإلكتروني"
+                    placeholderTextColor={colors.textSecondary}
+                  />
+                  <Pressable
+                    style={styles.button}
+                    onPress={handleSendFreshLink}
+                    disabled={resetSending}
+                    accessibilityRole="button"
+                    accessibilityLabel="إرسال رابط استعادة جديد"
+                  >
+                    {resetSending ? <ActivityIndicator color={colors.background} /> : <Text style={styles.buttonText}>إرسال رابط استعادة جديد</Text>}
+                  </Pressable>
+                </>
+              )}
             </>
           )}
           <Pressable
@@ -171,6 +234,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   input: {
     alignSelf: 'stretch',
+    minHeight: 48,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.surfaceBorder,

@@ -15,8 +15,8 @@ const ExpoSecureStoreAdapter = {
 };
 
 // تحميل روابط الاتصال بـ Supabase من متغيرات البيئة العامة في Expo
-const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://your-placeholder-supabase-url.supabase.co';
-const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || 'your-placeholder-anon-key';
+export const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://your-placeholder-supabase-url.supabase.co';
+export const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || 'your-placeholder-anon-key';
 
 if (supabaseUrl.includes('your-placeholder')) {
   console.warn(

@@ -1,6 +1,8 @@
-import { supabase } from '@/utils/supabase';
+import { supabase, supabaseAnonKey, supabaseUrl } from '@/utils/supabase';
 
 export const AUTH_REDIRECT_URL = 'azkar://auth/callback';
+
+export type AuthEmailPurpose = 'signup' | 'recovery';
 
 export type AuthRedirectResult = 'signedIn' | 'recovery' | 'ignored';
 
@@ -32,13 +34,22 @@ export const arabicAuthErrorMessage = (error: unknown): string => {
   const message = getErrorMessage(error);
   const code = getErrorProperty(error, 'code');
   if (code === 'access_denied') {
-    return 'لم يكتمل تسجيل الدخول بجوجل. يمكنك المحاولة مرة أخرى.';
+    return 'لم يكتمل الدخول لأن الطلب رُفض أو أُلغي. يمكنك المحاولة مرة أخرى.';
+  }
+  if (code === 'otp_expired') {
+    return 'انتهت صلاحية الرابط أو أصبح قديمًا. اطلب رابطًا جديدًا؛ تنتهي صلاحيته بعد ساعة، وتتوقف الروابط السابقة عن العمل.';
+  }
+  if (code === 'provider_not_enabled' || /unsupported provider|provider is not enabled/i.test(message)) {
+    return 'تسجيل الدخول بجوجل غير مُعدّ بعد. يلزم تفعيل مزود Google في إعدادات Supabase. يمكنك استخدام البريد الإلكتروني وكلمة المرور.';
+  }
+  if (code === 'provider_availability_unknown') {
+    return 'تعذر التحقق من إتاحة تسجيل الدخول بجوجل. قد لا يكون مُعدًّا بعد؛ يلزم تفعيل مزود Google في إعدادات Supabase. تحقق من الاتصال وحاول مرة أخرى، أو استخدم البريد الإلكتروني وكلمة المرور.';
   }
   if (code === 'invalid_credentials' || /invalid login credentials/i.test(message)) {
     return 'بيانات الدخول غير صحيحة، يرجى التحقق من البريد وكلمة المرور';
   }
   if (isUnconfirmedEmailError(error)) {
-    return 'البريد غير مؤكد — تحقق من بريدك أو أعد إرسال رسالة التأكيد';
+    return 'البريد غير مؤكد. تحقق من بريدك أو أعد إرسال رسالة التأكيد';
   }
   if (code === 'user_already_exists' || code === 'email_exists' || /user already registered/i.test(message)) {
     return 'هذا البريد مسجَّل بالفعل — سجّل الدخول بدلًا من إنشاء حساب';
@@ -51,14 +62,11 @@ export const arabicAuthErrorMessage = (error: unknown): string => {
   if (code === 'over_email_send_rate_limit' || code === 'over_request_rate_limit' || /rate limit/i.test(message)) {
     return 'تمت محاولات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.';
   }
-  if (code === 'access_denied') {
-    return 'لم يكتمل تسجيل الدخول بجوجل. يمكنك المحاولة مرة أخرى.';
-  }
   if (code === 'session_not_found' || code === 'session_expired' || /auth session missing/i.test(message)) {
     return 'انتهت جلسة إعادة التعيين. افتح رابطًا جديدًا من بريدك الإلكتروني.';
   }
-  if (code === 'otp_expired' || /expired/i.test(message)) {
-    return 'انتهت صلاحية الرابط — اطلب رابطًا جديدًا وحاول مرة أخرى';
+  if (code === 'otp_expired' || /otp.*expired|link.*expired|expired.*link/i.test(message)) {
+    return 'انتهت صلاحية الرابط أو أصبح قديمًا. اطلب رابطًا جديدًا؛ تنتهي صلاحيته بعد ساعة، وتتوقف الروابط السابقة عن العمل.';
   }
   if (
     getErrorProperty(error, 'name') === 'AuthRetryableFetchError' ||
@@ -67,6 +75,53 @@ export const arabicAuthErrorMessage = (error: unknown): string => {
     return 'تعذر الاتصال بالخادم. تحقق من الإنترنت وحاول مرة أخرى.';
   }
   return 'تعذّر إتمام العملية. حاول مرة أخرى.';
+};
+
+export const isGoogleProviderEnabled = async (): Promise<boolean | null> => {
+  try {
+    const response = await fetch(`${supabaseUrl.replace(/\/$/, '')}/auth/v1/settings`, {
+      headers: { apikey: supabaseAnonKey },
+    });
+    if (!response.ok) return null;
+    const settings: unknown = await response.json();
+    if (typeof settings !== 'object' || settings === null || !('external' in settings)) return null;
+    const external = (settings as { external: unknown }).external;
+    if (typeof external !== 'object' || external === null || !('google' in external)) return null;
+    return (external as { google: unknown }).google === true;
+  } catch {
+    // لا نفتح المتصفح عندما لا يمكن التحقق من تفعيل المزود.
+    return null;
+  }
+};
+
+export const getAuthEmailPurpose = (url: string): AuthEmailPurpose => {
+  try {
+    const parsed = new URL(url);
+    const query = new URLSearchParams(parsed.search);
+    const fragment = new URLSearchParams(parsed.hash.replace(/^#/, ''));
+    return (query.get('type') ?? fragment.get('type')) === 'recovery' ? 'recovery' : 'signup';
+  } catch {
+    return 'signup';
+  }
+};
+
+export const sendFreshAuthLink = async (
+  email: string,
+  purpose: AuthEmailPurpose,
+): Promise<{ error: unknown | null }> => {
+  const normalizedEmail = email.trim();
+  try {
+    const { error } = purpose === 'recovery'
+      ? await supabase.auth.resetPasswordForEmail(normalizedEmail, { redirectTo: AUTH_REDIRECT_URL })
+      : await supabase.auth.resend({
+        type: 'signup',
+        email: normalizedEmail,
+        options: { emailRedirectTo: AUTH_REDIRECT_URL },
+      });
+    return { error };
+  } catch (error) {
+    return { error };
+  }
 };
 
 const processAuthRedirect = async (url: string): Promise<AuthRedirectResult> => {
@@ -99,7 +154,10 @@ const processAuthRedirect = async (url: string): Promise<AuthRedirectResult> => 
   const errorCode = getParam('error_code');
   const errorDescription = getParam('error_description');
   if (providerError || errorCode || errorDescription) {
-    throw authError('تعذر إكمال المصادقة. حاول مرة أخرى.', errorCode ?? providerError ?? undefined);
+    throw authError(
+      errorDescription ?? providerError ?? errorCode ?? 'تعذر إكمال المصادقة.',
+      errorCode ?? providerError ?? undefined,
+    );
   }
 
   if (getParam('code')) {

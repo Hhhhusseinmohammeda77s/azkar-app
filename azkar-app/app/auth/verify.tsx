@@ -59,7 +59,7 @@ const VerifyScreen = () => {
         options: { emailRedirectTo: AUTH_REDIRECT_URL },
       });
       if (error) throw error;
-      setResendMsg('تم إرسال رابط تأكيد جديد إلى بريدك الإلكتروني.');
+      setResendMsg('تم إرسال رابط تأكيد جديد. استخدم أحدث رسالة فقط؛ الروابط السابقة لم تعد تعمل، وتنتهي صلاحية الرابط الجديد بعد ساعة.');
       setCooldown(RESEND_COOLDOWN_SECONDS);
     } catch (error) {
       setResendFailed(true);

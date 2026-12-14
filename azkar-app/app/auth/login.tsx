@@ -69,7 +69,7 @@ const LoginScreen = () => {
       });
       if (error) throw error;
       setErrorMessage(null);
-      setSuccessMsg('تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك الإلكتروني.');
+      setSuccessMsg('تم إرسال رابط إعادة تعيين كلمة المرور. استخدم أحدث رسالة فقط؛ الروابط السابقة لم تعد تعمل، وتنتهي صلاحية الرابط الجديد بعد ساعة.');
     } catch (error) {
       setErrorMsg(arabicAuthErrorMessage(error));
     } finally {
@@ -111,7 +111,7 @@ const LoginScreen = () => {
       });
       if (error) throw error;
       setErrorMessage(null);
-      setSuccessMsg('تم إرسال رابط تأكيد جديد إلى بريدك الإلكتروني.');
+      setSuccessMsg('تم إرسال رابط تأكيد جديد. استخدم أحدث رسالة فقط؛ الروابط السابقة لم تعد تعمل، وتنتهي صلاحية الرابط الجديد بعد ساعة.');
       setCooldown(RESEND_COOLDOWN_SECONDS);
     } catch (error) {
       setErrorMsg(arabicAuthErrorMessage(error), email);

@@ -1,16 +1,17 @@
 // app/auth/callback.tsx
-// شاشة استقبال روابط العودة من Supabase (تأكيد البريد، استعادة كلمة المرور).
-// تقرأ الرابط الكامل — بما فيه الـ fragment الذي يحمل الرموز في التدفق
-// الضمني — وتمرره إلى completeAuthRedirect، ثم توجه المستخدم حسب النتيجة:
-// جلسة عادية → الرئيسية، استعادة → شاشة إعادة تعيين كلمة المرور.
+// استقبال روابط تأكيد البريد واستعادة كلمة المرور، بما فيها أخطاء Supabase.
+// الرابط القديم لا يُعاد تشغيله؛ يطلب المستخدم رابطاً جديداً من داخل التطبيق.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -19,21 +20,28 @@ import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { spacing, radius, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { arabicAuthErrorMessage, completeAuthRedirect } from '@/utils/authCallback';
+import {
+  arabicAuthErrorMessage,
+  completeAuthRedirect,
+  getAuthEmailPurpose,
+  sendFreshAuthLink,
+  type AuthEmailPurpose,
+} from '@/utils/authCallback';
 
 const CallbackScreen = () => {
   const { colors, glassStyles, createStyles, reduceMotion } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const router = useRouter();
 
-  // useURL يعيد الرابط الذي فتح التطبيق (مع الـ fragment). getInitialURL
-  // احتياط لبداية باردة قد يتأخر فيها useURL عن أول عرض.
   const url = Linking.useURL();
   const [initialUrl, setInitialUrl] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [processing, setProcessing] = useState(true);
+  const [resending, setResending] = useState(false);
+  const [email, setEmail] = useState('');
+  const [purpose, setPurpose] = useState<AuthEmailPurpose>('signup');
   const processedUrl = useRef<string | null>(null);
-  const lastUrl = useRef<string | null>(null);
 
   useEffect(() => {
     Linking.getInitialURL()
@@ -43,14 +51,12 @@ const CallbackScreen = () => {
 
   const incomingUrl = url ?? initialUrl;
 
-  useEffect(() => {
-    if (incomingUrl) lastUrl.current = incomingUrl;
-  }, [incomingUrl]);
-
   const processUrl = useCallback(
     (targetUrl: string) => {
+      setPurpose(getAuthEmailPurpose(targetUrl));
       setProcessing(true);
       setErrorMsg(null);
+      setSuccessMsg(null);
       completeAuthRedirect(targetUrl)
         .then((result) => {
           if (result === 'signedIn') {
@@ -58,7 +64,7 @@ const CallbackScreen = () => {
           } else if (result === 'recovery') {
             router.replace({ pathname: '/auth/reset-password', params: { recovery: '1' } });
           } else {
-            setErrorMsg('هذا الرابط غير صالح أو منتهٍ. اطلب رابطاً جديداً وحاول مرة أخرى.');
+            setErrorMsg('هذا الرابط غير صالح أو منتهٍ. اطلب رابطًا جديدًا وحاول مرة أخرى.');
             setProcessing(false);
           }
         })
@@ -67,89 +73,130 @@ const CallbackScreen = () => {
           setProcessing(false);
         });
     },
-    [router]
+    [router],
   );
 
-  // عالج أول رابط يصل مرة واحدة فقط (قد يصل الرابط نفسه عبر useURL
-  // وعبر getInitialURL، والمساعد نفسه يمنع المعالجة المكررة أيضاً).
   useEffect(() => {
     if (!incomingUrl || processedUrl.current === incomingUrl) return;
     processedUrl.current = incomingUrl;
     processUrl(incomingUrl);
   }, [incomingUrl, processUrl]);
 
-  // إذا فُتحت الشاشة بدون رابط (تنقّل يدوي)، نعرض الخطأ بعد مهلة قصيرة.
   useEffect(() => {
     if (incomingUrl) return;
     const timer = setTimeout(() => {
       setProcessing(false);
-      setErrorMsg('لم يصل رابط تأكيد. افتح رابط التأكيد من بريدك الإلكتروني.');
+      setErrorMsg('لم يصل رابط تأكيد. يمكنك طلب رابط جديد من هنا.');
     }, 3000);
     return () => clearTimeout(timer);
   }, [incomingUrl]);
 
-  const handleRetry = () => {
-    const retryUrl = lastUrl.current;
-    if (!retryUrl) {
-      router.replace('/auth/login');
+  const handleSendFreshLink = async () => {
+    const normalizedEmail = email.trim();
+    if (resending) return;
+    setSuccessMsg(null);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setErrorMsg('أدخل بريدك الإلكتروني بصيغة صحيحة لإرسال رابط جديد.');
       return;
     }
-    processedUrl.current = retryUrl;
-    processUrl(retryUrl);
+
+    setResending(true);
+    setErrorMsg(null);
+    try {
+      const { error } = await sendFreshAuthLink(normalizedEmail, purpose);
+      if (error) throw error;
+      setSuccessMsg('تم إرسال رابط جديد. استخدم أحدث رسالة فقط؛ الروابط السابقة لم تعد تعمل، وتنتهي صلاحية الرابط الجديد بعد ساعة.');
+    } catch (error) {
+      setErrorMsg(arabicAuthErrorMessage(error));
+    } finally {
+      setResending(false);
+    }
   };
 
+  const busy = processing || resending;
+
   return (
-    <ScrollView contentContainerStyle={styles.scrollContent}>
-      <Animated.View
-        entering={reduceMotion ? undefined : FadeInDown.delay(100).springify().damping(15)}
-        style={styles.container}
-      >
-        <View style={[styles.card, glassStyles.glassPanelLg]}>
-          <View style={styles.iconCircle}>
-            <Ionicons accessible={false}
-              name={errorMsg ? 'alert-circle-outline' : 'mail-open-outline'}
-              size={48}
-              color={errorMsg ? colors.danger : colors.secondary}
-            />
-          </View>
+    <KeyboardAvoidingView
+      style={styles.keyboardContainer}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
+      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        <Animated.View
+          entering={reduceMotion ? undefined : FadeInDown.delay(100).springify().damping(15)}
+          style={styles.container}
+        >
+          <View style={[styles.card, glassStyles.glassPanelLg]}>
+            <View style={styles.iconCircle}>
+              <Ionicons
+                accessible={false}
+                name={errorMsg ? 'alert-circle-outline' : 'mail-open-outline'}
+                size={48}
+                color={errorMsg ? colors.danger : colors.secondary}
+              />
+            </View>
 
-          <Text style={styles.title}>
-            {errorMsg ? 'تعذر إتمام التأكيد' : 'جارٍ تأكيد بريدك…'}
-          </Text>
+            <Text style={styles.title}>
+              {processing ? 'جارٍ التحقق من الرابط…' : 'تعذر استخدام الرابط'}
+            </Text>
 
-          {processing && !errorMsg ? (
-            <>
-              <ActivityIndicator size="large" color={colors.primary} />
-              <Text style={styles.desc}>لحظات ويتم تفعيل حسابك.</Text>
-            </>
-          ) : (
-            errorMsg && (
+            {processing ? (
               <>
-                <Text style={styles.desc}>{errorMsg}</Text>
+                <ActivityIndicator size="large" color={colors.primary} />
+                <Text style={styles.desc}>لحظات ونتحقق من الرابط.</Text>
+              </>
+            ) : (
+              <>
+                {errorMsg && <Text style={styles.errorText}>{errorMsg}</Text>}
+                {successMsg && <Text style={styles.successText}>{successMsg}</Text>}
+                <Text style={styles.inputLabel}>البريد الإلكتروني</Text>
+                <TextInput
+                  style={styles.input}
+                  value={email}
+                  onChangeText={setEmail}
+                  editable={!resending}
+                  placeholder="أدخل بريدك الإلكتروني"
+                  placeholderTextColor={colors.textSecondary}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="email-address"
+                  textContentType="emailAddress"
+                  autoComplete="email"
+                  accessibilityLabel="البريد الإلكتروني لإرسال رابط جديد"
+                />
                 <Pressable
                   style={({ pressed }) => [
                     styles.btnSubmit,
                     pressed && { opacity: 0.9 },
+                    resending && styles.disabledButton,
                   ]}
-                  onPress={handleRetry}
+                  onPress={handleSendFreshLink}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel={purpose === 'recovery' ? 'إرسال رابط استعادة جديد' : 'إرسال رابط تأكيد جديد'}
                 >
-                  <Text style={styles.btnSubmitText}>إعادة المحاولة</Text>
+                  {resending ? (
+                    <ActivityIndicator color={colors.background} />
+                  ) : (
+                    <Text style={styles.btnSubmitText}>
+                      {purpose === 'recovery' ? 'إرسال رابط استعادة جديد' : 'إرسال رابط تأكيد جديد'}
+                    </Text>
+                  )}
                 </Pressable>
                 <Pressable
-                  style={({ pressed }) => [
-                    styles.btnSecondary,
-                    pressed && { opacity: 0.8 },
-                  ]}
+                  style={({ pressed }) => [styles.btnSecondary, pressed && { opacity: 0.8 }]}
                   onPress={() => router.replace('/auth/login')}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel="العودة لتسجيل الدخول"
                 >
                   <Text style={styles.btnSecondaryText}>العودة لتسجيل الدخول</Text>
                 </Pressable>
               </>
-            )
-          )}
-        </View>
-      </Animated.View>
-    </ScrollView>
+            )}
+          </View>
+        </Animated.View>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 };
 
@@ -157,11 +204,16 @@ export default CallbackScreen;
 
 const createScreenStyles = (colors: Colors) =>
   StyleSheet.create({
+    keyboardContainer: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
     scrollContent: {
       flexGrow: 1,
       backgroundColor: colors.background,
       justifyContent: 'center',
       paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.lg,
     },
     container: {
       alignItems: 'center',
@@ -197,6 +249,44 @@ const createScreenStyles = (colors: Colors) =>
       lineHeight: 22,
       marginBottom: spacing.lg,
     },
+    errorText: {
+      fontFamily: typography.fonts.ui,
+      fontSize: typography.sizes.sm,
+      lineHeight: typography.sizes.sm * typography.lineHeights.ui,
+      color: colors.dangerText,
+      textAlign: 'center',
+      marginBottom: spacing.lg,
+    },
+    successText: {
+      fontFamily: typography.fonts.ui,
+      fontSize: typography.sizes.sm,
+      lineHeight: typography.sizes.sm * typography.lineHeights.ui,
+      color: colors.primary,
+      textAlign: 'center',
+      marginBottom: spacing.lg,
+    },
+    inputLabel: {
+      alignSelf: 'stretch',
+      fontFamily: typography.fonts.uiBold,
+      fontSize: typography.sizes.sm,
+      color: colors.textPrimary,
+      textAlign: 'auto',
+      marginBottom: spacing.xs,
+    },
+    input: {
+      alignSelf: 'stretch',
+      minHeight: 48,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.surfaceBorder,
+      borderRadius: radius.md,
+      paddingHorizontal: spacing.md,
+      fontFamily: typography.fonts.ui,
+      fontSize: typography.sizes.base,
+      color: colors.textPrimary,
+      textAlign: 'auto',
+      marginBottom: spacing.md,
+    },
     btnSubmit: {
       backgroundColor: colors.primary,
       height: 48,
@@ -222,5 +312,8 @@ const createScreenStyles = (colors: Colors) =>
       fontFamily: typography.fonts.ui,
       fontSize: 14,
       color: colors.textSecondary,
+    },
+    disabledButton: {
+      opacity: 0.6,
     },
   });
