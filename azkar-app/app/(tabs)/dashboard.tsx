@@ -34,7 +34,7 @@ const getStreakMessage = (streak: number): string => {
 };
 
 const DashboardScreen = () => {
-  const { colors, glassStyles, createStyles } = useAppTheme();
+  const { colors, glassStyles, createStyles, fontScale } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const router = useRouter();
   const { showToast } = useToast();
@@ -187,6 +187,7 @@ const DashboardScreen = () => {
                 accessibilityLabel={`${day.dayLabel}: ${day.status === 'complete' ? 'مكتمل' : day.status === 'partial' ? 'جزئي' : 'لم يكتمل'}؛ الصباح ${day.morning ? 'مكتمل' : 'لم يكتمل'}، المساء ${day.evening ? 'مكتمل' : 'لم يكتمل'}`}
                 style={[
                   styles.weekCapsule,
+                  fontScale > 1 && styles.weekCapsuleLargeText,
                   day.completed ? styles.weekCapsuleCompleted : styles.weekCapsuleEmpty,
                   day.date === today && styles.weekCapsuleToday,
                 ]}
@@ -322,16 +323,16 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     marginTop: spacing.xs,
   },
   heroCard: { padding: spacing.md, marginBottom: spacing.md },
-  heroContent: { flexDirection: 'row-reverse', alignItems: 'center', gap: spacing.md },
-  heroTextContainer: { flex: 1, alignItems: 'flex-end' },
+  heroContent: { flexDirection: 'row-reverse', alignItems: 'center', flexWrap: 'wrap', gap: spacing.md },
+  heroTextContainer: { flex: 1, minWidth: 160, alignItems: 'flex-end' },
   rateFraction: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.lg,
     color: colors.textPrimary,
     textAlign: 'left',
   },
-  statsRow: { flexDirection: 'row-reverse', gap: spacing.sm, marginBottom: spacing.md },
-  statCard: { flex: 1, alignItems: 'center', padding: spacing.sm },
+  statsRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
+  statCard: { flexGrow: 1, flexBasis: '30%', alignItems: 'center', padding: spacing.sm },
   statNumber: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
@@ -369,9 +370,10 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     textAlign: 'auto',
     marginBottom: spacing.xs,
   },
-  weekCapsuleRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: spacing.sm },
+  weekCapsuleRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: spacing.xs, marginBottom: spacing.sm },
   weekCapsule: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 40,
     minHeight: 94,
     marginHorizontal: 2,
     borderRadius: radius.md,
@@ -382,6 +384,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     paddingVertical: spacing.xs,
   },
   weekCapsuleCompleted: { backgroundColor: colors.primarySurfaceSoft, borderColor: colors.primary },
+  weekCapsuleLargeText: { flexBasis: '45%', marginHorizontal: 0 },
   weekCapsuleEmpty: { backgroundColor: colors.neutralSurfaceSoft, borderColor: colors.surfaceBorder },
   weekCapsuleToday: { borderColor: colors.secondary },
   weekCapsuleDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.surfaceHighlight },
@@ -418,8 +421,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     marginBottom: spacing.xs,
   },
   breakdownItem: { marginBottom: spacing.md },
-  breakdownHeader: { flexDirection: 'row-reverse', justifyContent: 'space-between', gap: spacing.sm },
-  breakdownLabel: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary },
+  breakdownHeader: { flexDirection: 'row-reverse', flexWrap: 'wrap', justifyContent: 'space-between', gap: spacing.sm },
+  breakdownLabel: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, flexShrink: 1 },
   breakdownCount: { fontFamily: typography.fonts.ui, fontSize: 13, color: colors.textSecondary, textAlign: 'left' },
   motivationCard: { padding: spacing.md, alignItems: 'center', gap: spacing.sm },
   motivationText: {

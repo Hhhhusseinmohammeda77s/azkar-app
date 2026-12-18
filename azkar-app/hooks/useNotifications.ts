@@ -51,39 +51,13 @@ export const getHabitSuggestion = (ward: Ward): { hour: number; minute: number }
   return { hour: date.getHours(), minute: date.getMinutes() };
 };
 
-type IgnoreState = {
-  ignores: Partial<Record<Ward, number>>;
-  pausedUntil: Partial<Record<Ward, number>>;
-  lastCountedDate: Partial<Record<Ward, string>>;
-};
+import {
+  clearNotificationIgnoreState,
+  readIgnoreState,
+  writeIgnoreState,
+} from '@/utils/notificationState';
 
-let ignoreStorage: ReturnType<typeof createMMKV> | undefined;
-
-const getIgnoreStorage = () =>
-  (ignoreStorage ??= createMMKV({ id: 'notification-ignore-storage' }));
-
-const readIgnoreState = (): IgnoreState => {
-  try {
-    const raw = getIgnoreStorage().getString('ignoreState');
-    if (raw) {
-      const state: Partial<IgnoreState> = JSON.parse(raw);
-      return {
-        ignores: state.ignores ?? {},
-        pausedUntil: state.pausedUntil ?? {},
-        lastCountedDate: state.lastCountedDate ?? {},
-      };
-    }
-  } catch {
-    // Scheduling can continue with daily reminders when storage is unavailable.
-  }
-  return { ignores: {}, pausedUntil: {}, lastCountedDate: {} };
-};
-
-// BH2-08: global "reset everything" must also drop the ignore gradient's
-// pauses, or a ward paused up to 7 days keeps suppressing fresh reminders.
-export const clearNotificationIgnoreState = (): void => {
-  getIgnoreStorage().remove('ignoreState');
-};
+export { clearNotificationIgnoreState };
 
 export const evaluateReminderIgnores = (settings: NotificationSettings): void => {
   const now = new Date();
@@ -126,7 +100,7 @@ export const evaluateReminderIgnores = (settings: NotificationSettings): void =>
     changed = true;
   }
 
-  if (changed) getIgnoreStorage().set('ignoreState', JSON.stringify(state));
+  if (changed) writeIgnoreState(state);
 };
 
 // ASSUMPTION: "ignored" means the reminder time passed and the ward is still

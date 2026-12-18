@@ -1,5 +1,5 @@
-import React, { useCallback, useMemo, useEffect } from 'react';
-import { View, Text, StyleSheet, Pressable } from 'react-native';
+import React, { useCallback, useMemo, useEffect, useImperativeHandle, useRef } from 'react';
+import { View, Text, StyleSheet, Pressable, findNodeHandle, type LayoutChangeEvent } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, {
@@ -16,12 +16,21 @@ import { useSettingsStore } from '@/store/useSettingsStore';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { usePreferenceStore } from '@/store/usePreferenceStore';
 import type { ZekrWithProgress } from '@/types/athkar';
+import { splitVerseMarkerText } from '@/utils/verseMarker';
+
+export interface AthkarCardHandle {
+  zekrId: string;
+  measureText: View['measureInWindow'];
+  getFocusableNode: () => number | null;
+}
 
 interface AthkarCardProps {
   zekr: ZekrWithProgress;
   onManage?: (zekrId: string) => void;
   localFontSize?: number;
   highlighted?: boolean;
+  cardRef?: React.Ref<AthkarCardHandle>;
+  onTextLayout?: (zekrId: string, event: LayoutChangeEvent) => void;
 }
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
@@ -82,8 +91,19 @@ const parseZekrText = (text: string, isQuran: boolean): TextSegment[] => {
 };
 
 export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
-  ({ zekr, onManage, localFontSize, highlighted = false }) => {
-    const { colors, glows, glassStyles, createStyles, reduceMotion } = useAppTheme();
+  ({ zekr, onManage, localFontSize, highlighted = false, cardRef, onTextLayout }) => {
+    const rootRef = useRef<View>(null);
+    const textRef = useRef<View>(null);
+    useImperativeHandle(cardRef, () => ({
+      zekrId: zekr.id,
+      measureText: (callback) => {
+        const text = textRef.current;
+        if (text) text.measureInWindow(callback);
+        else callback(0, 0, 0, 0);
+      },
+      getFocusableNode: () => findNodeHandle(rootRef.current),
+    }), [zekr.id]);
+    const { colors, glows, glassStyles, createStyles, fontScale, reduceMotion } = useAppTheme();
     const styles = createStyles(createScreenStyles);
     const globalFontSize = useSettingsStore((state) => state.athkarFontSize);
     const athkarFontSize = localFontSize ?? globalFontSize;
@@ -164,11 +184,13 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
     }));
 
     const progressColor = zekr.isCompleted ? colors.secondary : colors.primary;
+    const ringSize = 56 * Math.max(1, fontScale);
     const isQuran = /[\u06DD﴿﴾]/.test(zekr.zekr);
     const segments = useMemo(() => parseZekrText(zekr.zekr, isQuran), [zekr.zekr, isQuran]);
 
     return (
       <AnimatedPressable
+        ref={rootRef}
         onPress={handlePress}
         onPressIn={handlePressIn}
         onPressOut={handlePressOut}
@@ -203,6 +225,12 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
           </Pressable>
         )}
         <View style={styles.textContent}>
+          <View
+            ref={textRef}
+            collapsable={false}
+            style={styles.zekrTextContent}
+            onLayout={onTextLayout ? (event) => onTextLayout(zekr.id, event) : undefined}
+          >
           {segments.map((seg, idx) => {
             if (seg.isBasmala) {
               return (
@@ -247,7 +275,17 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
                   accessible={false}
                   accessibilityRole="text"
                 >
-                  {seg.text}
+                  {splitVerseMarkerText(seg.text).map((displaySegment, displayIdx) =>
+                    displaySegment.isVerseMarker ? (
+                      <Text
+                        key={displayIdx}
+                        style={{ fontFamily: typography.fonts.athkar }}
+                        accessible={false}
+                      >
+                        {displaySegment.text}
+                      </Text>
+                    ) : displaySegment.text
+                  )}
                 </Text>
               );
             }
@@ -274,6 +312,7 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
               </Text>
             );
           })}
+          </View>
 
           {zekr.description.length > 0 && (
             <Text style={styles.description}>{zekr.description}</Text>
@@ -303,11 +342,17 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
 
           <Animated.View style={[
             styles.ringContainer,
+            {
+              width: ringSize,
+              height: ringSize,
+              borderRadius: ringSize / 2,
+              transform: [{ translateY: (ringSize - 56) / 2 }],
+            },
             zekr.isCompleted && glows.secondary,
             zekr.isCompleted && styles.androidGlowFix,
             ringAnimatedStyle,
           ]}>
-            <Svg width={56} height={56} viewBox="0 0 64 64" style={styles.svg}>
+            <Svg width={ringSize} height={ringSize} viewBox="0 0 64 64" style={styles.svg}>
               <Circle
                 cx="32"
                 cy="32"
@@ -385,6 +430,10 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     width: '100%',
     alignItems: 'stretch',
   },
+  zekrTextContent: {
+    width: '100%',
+    alignItems: 'stretch',
+  },
   basmalaText: {
     writingDirection: 'rtl',
     alignSelf: 'center',
@@ -456,6 +505,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   counterText: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.sm,
-    textAlign: 'auto',
+    textAlign: 'center',
+    writingDirection: 'ltr',
   },
 });

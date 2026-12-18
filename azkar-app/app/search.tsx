@@ -5,7 +5,7 @@
 // سجل محلي اختياري لآخر 5 عمليات بحث (على الجهاز فقط، بمسح بنقرة)
 // حالة لا-نتائج مفيدة مع اقتراحات ورابط فئة
 
-import React, { useMemo, useState, useCallback, useEffect } from 'react';
+import React, { useMemo, useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -14,12 +14,10 @@ import {
   Pressable,
   ScrollView,
 } from 'react-native';
-import { createMMKV } from 'react-native-mmkv';
-import { loadOwnedValue, saveOwnedValue } from '@/utils/localOwnerStorage';
 import { Ionicons } from '@expo/vector-icons';
 import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { spacing, typography, radius, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { getGroupByCategory } from '@/constants/groups';
@@ -42,26 +40,8 @@ import { pluralize } from '@/utils/pluralize';
 // ─── MMKV Storage for search history ─────────────────────────────
 // BH2-10: owner-scoped like favorites/custom data — account B must not see
 // account A's search terms. loadOwnedValue migrates the legacy plain key.
-const searchHistoryStorage = createMMKV({ id: 'search-history-storage' });
-export const SEARCH_HISTORY_KEY = 'searchHistory';
+import { SEARCH_HISTORY_KEY, loadSearchHistory, saveSearchHistory } from '@/utils/searchHistoryStorage';
 const MAX_HISTORY = 5;
-
-const loadSearchHistory = (): string[] => {
-  try {
-    const stored = loadOwnedValue<string[]>(searchHistoryStorage, SEARCH_HISTORY_KEY, []);
-    return Array.isArray(stored) ? stored : [];
-  } catch {
-    return [];
-  }
-};
-
-const saveSearchHistory = (history: string[]) => {
-  try {
-    saveOwnedValue(searchHistoryStorage, SEARCH_HISTORY_KEY, history);
-  } catch {
-    // Ignore errors
-  }
-};
 
 // ─── عناصر القائمة الموحدة ─────────────────────────────────────
 
@@ -83,10 +63,14 @@ const SearchScreen = () => {
   const [query, setQuery] = useState('');
   const [searchHistory, setSearchHistory] = useState<string[]>([]);
 
-  // Load search history on mount
-  useEffect(() => {
-    setSearchHistory(loadSearchHistory());
-  }, []);
+  // Reload on every focus, not only mount: a backup import can replace the
+  // persisted history while this screen stays mounted, and stale in-memory
+  // terms must neither display nor be re-saved over the restored ones.
+  useFocusEffect(
+    useCallback(() => {
+      setSearchHistory(loadSearchHistory());
+    }, []),
+  );
 
   const trimmedQuery = query.trim();
   const now = useMomentClock();

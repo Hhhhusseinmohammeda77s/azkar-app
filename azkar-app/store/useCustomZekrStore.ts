@@ -44,7 +44,11 @@ export interface CustomZekrState {
   resetCategoryCustomizations: (category: string) => void;
   clearStore: () => void;
   hydrateForOwner: () => void;
+  restoreFromBackup: (data: CustomizationsBackup) => void;
 }
+
+export type CustomizationsBackup = Pick<CustomZekrState,
+  'customAthkar' | 'editedAthkar' | 'deletedAthkar' | 'localFontOverrides'>;
 
 // ─── Helpers — Load from MMKV ─────────────────────────────────
 
@@ -271,5 +275,15 @@ export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
       deletedAthkar: load('deletedAthkar', {}),
       localFontOverrides: load('localFontOverrides', {}),
     });
+  },
+
+  // Persist the validated snapshot directly: generated IDs and one-by-one delete
+  // actions would lose custom IDs, progress, favorites, and font overrides.
+  restoreFromBackup: (data) => {
+    save('customAthkar', data.customAthkar);
+    save('editedAthkar', data.editedAthkar);
+    save('deletedAthkar', data.deletedAthkar);
+    save('localFontOverrides', data.localFontOverrides);
+    set({ ...data, lastDeleted: null });
   },
 }));

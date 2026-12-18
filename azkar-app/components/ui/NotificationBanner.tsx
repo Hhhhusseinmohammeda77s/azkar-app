@@ -5,13 +5,12 @@ import React, { useState, useCallback, useEffect } from 'react';
 import { AppState, Linking, View, Text, StyleSheet, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Notifications from 'expo-notifications';
-import { createMMKV } from 'react-native-mmkv';
 import { spacing, radius, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { requestNotificationPermission } from '@/hooks/useNotifications';
 import { useSettingsStore } from '@/store/useSettingsStore';
 
-const bannerStorage = createMMKV({ id: 'banner-storage' });
+import { isBannerDismissed, setBannerDismissed } from '@/utils/notificationState';
 
 export const NotificationBanner: React.FC = () => {
   const { colors, createStyles } = useAppTheme();
@@ -27,7 +26,7 @@ export const NotificationBanner: React.FC = () => {
 
   useEffect(() => {
     setIsVisible(false);
-    if (!reminderEnabled || isDismissed || bannerStorage.getBoolean('bannerDismissed')) return;
+    if (!reminderEnabled || isDismissed || isBannerDismissed()) return;
 
     let revision = 0;
     const checkPermission = async () => {
@@ -35,7 +34,7 @@ export const NotificationBanner: React.FC = () => {
       try {
         const { status } = await Notifications.getPermissionsAsync();
         if (currentRevision === revision) {
-          setIsVisible(status !== 'granted' && !bannerStorage.getBoolean('bannerDismissed'));
+          setIsVisible(status !== 'granted' && !isBannerDismissed());
         }
       } catch {
         if (currentRevision === revision) setIsVisible(false);
@@ -58,7 +57,7 @@ export const NotificationBanner: React.FC = () => {
   }, [isDismissed, reminderEnabled]);
 
   const handleDismiss = useCallback(() => {
-    bannerStorage.set('bannerDismissed', true);
+    setBannerDismissed(true);
     setIsDismissed(true);
     setIsVisible(false);
   }, []);
@@ -135,6 +134,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     flexDirection: 'row-reverse',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
   },
   content: {
     flex: 1,

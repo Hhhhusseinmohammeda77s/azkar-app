@@ -55,6 +55,8 @@ const WARD_ROUTE: Record<WardKey, WardRouteKey> = {
   sleep: 'night',
 };
 
+const AFTER_PRAYER_CATEGORY = 'الأذكار بعد السلام من الصلاة';
+
 const zekrCount = (count: number) => pluralize(count, {
   one: 'ذكر',
   two: 'ذكران',
@@ -69,7 +71,7 @@ const clockTime = (date: Date) => {
 };
 
 export default function NowScreen() {
-  const { colors, quietNight, createStyles } = useAppTheme();
+  const { colors, quietNight, createStyles, fontScale } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const router = useRouter();
   const now = useMomentClock();
@@ -84,6 +86,7 @@ export default function NowScreen() {
   const editedAthkar = useCustomZekrStore((state) => state.editedAthkar);
   const deletedAthkar = useCustomZekrStore((state) => state.deletedAthkar);
   const notifications = useSettingsStore((state) => state.notifications);
+  const showAfterPrayerShortcut = useSettingsStore((state) => state.showAfterPrayerShortcut);
   const completionHistory = useStreakStore((state) => state.completionHistory);
   const [showHint, setShowHint] = useState(true);
 
@@ -157,6 +160,13 @@ export default function NowScreen() {
       },
     });
   }, [router, wardProgress]);
+
+  const openAfterPrayer = useCallback(() => {
+    router.push({
+      pathname: '/athkar/[category]',
+      params: { category: AFTER_PRAYER_CATEGORY },
+    });
+  }, [router]);
 
   const browseLibrary = useCallback(() => {
     // FINDING-01 fix: the Library tab exists since Wave 2 — go to it, not /group/daily.
@@ -269,7 +279,7 @@ export default function NowScreen() {
             <Pressable
               onPress={() => openWard(currentWardKey)}
               disabled={currentList.length === 0}
-              style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.primaryButton, fontScale > 1 && styles.wrappingButtonRow, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel={currentDone ? `مراجعة ${currentWard.title}` : `ابدأ ${currentWard.title}`}
             >
@@ -285,7 +295,7 @@ export default function NowScreen() {
                 </Text>
                 <Pressable
                   onPress={confirmRestart}
-                  style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
+                  style={({ pressed }) => [styles.secondaryButton, fontScale > 1 && styles.resumeButtonLargeText, pressed && styles.pressed]}
                   accessibilityRole="button"
                   accessibilityLabel={`أعد ${currentWard.title} من البداية دون حذف التقدم`}
                 >
@@ -313,7 +323,7 @@ export default function NowScreen() {
             )}
             <Pressable
               onPress={browseLibrary}
-              style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.primaryButton, fontScale > 1 && styles.wrappingButtonRow, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="تصفح المكتبة"
             >
@@ -321,6 +331,18 @@ export default function NowScreen() {
               <Ionicons accessible={false} name="library-outline" size={21} color={colors.onAccent} />
             </Pressable>
           </View>
+        )}
+
+        {showAfterPrayerShortcut && (
+          <Pressable
+            onPress={openAfterPrayer}
+            style={({ pressed }) => [styles.afterPrayerShortcut, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="فتح الأذكار بعد السلام من الصلاة"
+          >
+            <Text style={styles.afterPrayerShortcutText}>{AFTER_PRAYER_CATEGORY}</Text>
+            <Ionicons accessible={false} name="chevron-back" size={20} color={colors.textSecondary} />
+          </Pressable>
         )}
 
         {moment === 'night' && (
@@ -369,9 +391,9 @@ export default function NowScreen() {
 
         <View style={styles.todayCard}>
           <Text style={styles.sectionTitle}>اليوم</Text>
-          <View style={styles.summaryRow}>
+          <View style={[styles.summaryRow, fontScale > 1.15 && styles.summaryRowLargeText]}>
             {daySummary.map((ward) => (
-              <View key={ward.key} style={styles.summaryItem}>
+              <View key={ward.key} style={[styles.summaryItem, fontScale > 1.15 && styles.summaryItemLargeText]}>
                 <Ionicons accessible={false}
                   name={ward.done ? 'checkmark-circle' : 'ellipse-outline'}
                   size={24}
@@ -416,6 +438,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
     backgroundColor: colors.surface,
     borderColor: colors.surfaceBorder,
     borderWidth: 1,
@@ -564,6 +588,10 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     borderRadius: radius.md,
     backgroundColor: colors.primary,
   },
+  wrappingButtonRow: {
+    flexWrap: 'wrap',
+    paddingVertical: spacing.sm,
+  },
   primaryButtonText: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
@@ -574,6 +602,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   resumeGroup: {
     marginTop: spacing.md,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
@@ -597,6 +626,9 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     borderColor: colors.primaryBorder,
     backgroundColor: colors.primarySurface,
   },
+  resumeButtonLargeText: {
+    flexShrink: 1,
+  },
   secondaryButtonText: {
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.sm,
@@ -614,6 +646,31 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   morningButton: {
     marginTop: spacing.md,
+  },
+  afterPrayerShortcut: {
+    minHeight: 52,
+    marginHorizontal: spacing.md,
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    borderRadius: radius.md,
+    backgroundColor: colors.neutralSurfaceSoft,
+    borderWidth: 1,
+    borderColor: colors.neutralBorder,
+  },
+  afterPrayerShortcutText: {
+    flex: 1,
+    flexShrink: 1,
+    minWidth: 0,
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.base,
+    lineHeight: typography.sizes.base * typography.lineHeights.ui,
+    color: colors.textSecondary,
+    textAlign: 'auto',
+    writingDirection: 'rtl',
   },
   quietButton: {
     minHeight: 72,
@@ -687,14 +744,17 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     minHeight: 48,
     marginTop: spacing.xs,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     alignSelf: 'flex-start',
+    maxWidth: '100%',
     gap: spacing.xs,
   },
   nextOpenText: {
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.sm,
     color: colors.primary,
+    flexShrink: 1,
   },
   todayCard: {
     marginHorizontal: spacing.md,
@@ -711,20 +771,36 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
+  // At large system font the three columns cannot hold scaled labels side by
+  // side (owner screenshot: صبا/مسا/نو clipped) — stack full-width rows.
+  summaryRowLargeText: {
+    flexDirection: 'column',
+    gap: spacing.md,
+  },
   summaryItem: {
     flex: 1,
     alignItems: 'center',
     gap: spacing.xs,
+    minWidth: 0,
+  },
+  summaryItemLargeText: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
   },
   summaryLabel: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
     color: colors.textPrimary,
+    textAlign: 'center',
+    flexShrink: 1,
   },
   summaryStatus: {
     fontFamily: typography.fonts.ui,
     fontSize: 13,
     color: colors.textSecondary,
+    textAlign: 'center',
+    flexShrink: 1,
   },
   summaryDone: {
     color: colors.primary,

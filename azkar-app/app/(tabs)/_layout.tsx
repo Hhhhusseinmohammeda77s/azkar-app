@@ -4,11 +4,18 @@
 import React from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { typography } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 
 export default function TabsLayout() {
-  const { colors } = useAppTheme();
+  const { colors, fontScale } = useAppTheme();
+  const insets = useSafeAreaInsets();
+  // React Navigation's default bar is a fixed 49dp + inset, which clips tab
+  // labels at large system font (owner screenshot). Grow the bar with the
+  // font scale, capped so extreme scales stay usable; include the bottom
+  // inset explicitly because setting height disables the automatic one.
+  const tabBarHeight = Math.round(58 * Math.min(Math.max(fontScale, 1), 1.5)) + insets.bottom;
 
   return (
     <Tabs
@@ -28,6 +35,9 @@ export default function TabsLayout() {
         tabBarStyle: {
           backgroundColor: colors.background,
           borderTopColor: colors.neutralDivider,
+          height: tabBarHeight,
+          paddingBottom: insets.bottom,
+          paddingTop: 6,
         },
         tabBarLabelStyle: {
           fontFamily: typography.fonts.ui,

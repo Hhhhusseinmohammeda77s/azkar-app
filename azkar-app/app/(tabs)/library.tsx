@@ -151,6 +151,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
     marginHorizontal: spacing.lg,
     marginBottom: spacing.md,
   },

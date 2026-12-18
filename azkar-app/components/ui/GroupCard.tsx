@@ -31,7 +31,7 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export const GroupCard: React.FC<GroupCardProps> = React.memo(
   ({ id, title, icon, categoryCount, categories, index, isDue = false }) => {
-    const { colors, glassStyles, createStyles, reduceMotion } = useAppTheme();
+    const { colors, glassStyles, createStyles, fontScale, reduceMotion } = useAppTheme();
     const styles = createStyles(createScreenStyles);
     const router = useRouter();
     const dailyProgress = useTasbeehStore((state) => state.dailyProgress);
@@ -64,6 +64,7 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(
         onPress={handlePress}
         style={({ pressed }) => [
           styles.card,
+          fontScale > 1.15 && styles.cardLargeText,
           glassStyles.glassPanelLg,
           pressed && { opacity: 0.85 },
           isDue && styles.cardDue,
@@ -79,14 +80,14 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(
           </View>
         )}
         <View style={styles.content}>
-          <View style={styles.iconCircle}>
+          <View style={[styles.iconCircle, isDue && styles.iconCircleDue, isDue && { marginTop: 32 * Math.max(1, fontScale) }]}>
             <Ionicons accessible={false}
               name={icon as keyof typeof Ionicons.glyphMap}
               size={22}
               color={isCompleted ? colors.secondary : colors.primary}
             />
           </View>
-          <Text style={styles.title} numberOfLines={2}>
+          <Text style={styles.title}>
             {title}
           </Text>
           <Text style={styles.subtitle}>{categoryLabel}</Text>
@@ -120,6 +121,10 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     marginBottom: spacing.md,
     overflow: 'hidden',
   },
+  // Half-width cards squeeze long titles at large system font; go full width.
+  cardLargeText: {
+    width: '100%',
+  },
   cardDue: {
     borderColor: colors.primary,
     borderWidth: 2,
@@ -141,6 +146,9 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.sm,
     color: colors.onAccent,
+  },
+  iconCircleDue: {
+    marginTop: 32,
   },
   content: {
     padding: spacing.md,

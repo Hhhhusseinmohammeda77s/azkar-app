@@ -20,7 +20,7 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
   strokeWidth = 5,
   showPercentage = true,
 }) => {
-  const { colors, glows, createStyles } = useAppTheme();
+  const { colors, glows, createStyles, fontScale } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const clampedProgress = useMemo(
     () => Math.min(Math.max(progress, 0), 1),
@@ -28,6 +28,7 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
   );
 
   const isCompleted = clampedProgress >= 1;
+  const ringSize = size * Math.max(1, fontScale);
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference * (1 - clampedProgress);
@@ -42,11 +43,11 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
       accessibilityValue={{ min: 0, max: 100, now: percentage }}
       style={[
       styles.container,
-      { width: size, height: size, borderRadius: size / 2 },
+      { width: ringSize, height: ringSize, borderRadius: ringSize / 2 },
       isCompleted ? glows.secondary : glows.primary,
       { borderWidth: 1.5, borderColor: progressColor } // Android glow fix
     ]}>
-      <Svg width={size} height={size} style={styles.svg}>
+      <Svg width={ringSize} height={ringSize} viewBox={`0 0 ${size} ${size}`} style={styles.svg}>
         {/* الخلفية الدائرية */}
         <Circle
           cx={size / 2}

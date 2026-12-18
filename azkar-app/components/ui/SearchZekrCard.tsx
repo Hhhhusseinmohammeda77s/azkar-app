@@ -62,7 +62,7 @@ export const SearchZekrCard: React.FC<SearchZekrCardProps> = React.memo(
           accessibilityLabel={`ذكر من ${result.category}: ${result.zekr.replace(/\s+/g, ' ').trim()}. ${countLabel === '—' ? 'العدد غير محدد' : `التكرار ${countLabel}`}${isDue ? '، الورد المستحق الآن' : ''}`}
           accessibilityRole="button"
         >
-          <Text style={styles.zekrText} numberOfLines={2}>
+          <Text style={styles.zekrText}>
             {result.zekr}
           </Text>
           <View style={styles.metaRow}>
@@ -122,6 +122,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
   },
   contextContainer: {
     flex: 1,
@@ -152,6 +154,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     color: colors.textSecondary,
     textAlign: 'auto',
     marginStart: spacing.sm,
+    flexShrink: 1,
   },
   chevronContainer: {
     flex: 1,

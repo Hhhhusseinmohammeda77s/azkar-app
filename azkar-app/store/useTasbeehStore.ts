@@ -50,7 +50,11 @@ interface TasbeehState {
   // Wave 3 (Toast undo): put back a zekr's saved today-count after a delete+undo.
   restoreProgress: (id: string, count: number, wasCompleted: boolean) => void;
   reconcileTargetCount: (id: string, targetCount: number) => void;
+  restoreFromBackup: (data: TasbeehBackup) => void;
 }
+
+export type TasbeehBackup = Pick<TasbeehState,
+  'dailyProgress' | 'lastResetDate' | 'completedToday' | 'categoryVisits' | 'lastEntryTimestamp'>;
 
 // ─── Store ────────────────────────────────────────────────────
 
@@ -246,6 +250,21 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
         saveOwnedValue(storage, 'completedToday', []);
       }
       saveOwnedString(storage, 'lastResetDate', today);
+    },
+
+    restoreFromBackup: (data) => {
+      saveOwnedValue(storage, 'dailyProgress', data.dailyProgress);
+      saveOwnedString(storage, 'lastResetDate', data.lastResetDate);
+      saveOwnedValue(storage, 'completedToday', data.completedToday);
+      saveOwnedValue(storage, 'categoryVisits', data.categoryVisits);
+      saveOwnedValue(storage, 'lastEntryTimestamp', data.lastEntryTimestamp);
+      set({
+        dailyProgress: data.dailyProgress,
+        lastResetDate: data.lastResetDate,
+        completedToday: data.completedToday,
+        categoryVisits: data.categoryVisits,
+        lastEntryTimestamp: data.lastEntryTimestamp,
+      });
     },
   };
 });

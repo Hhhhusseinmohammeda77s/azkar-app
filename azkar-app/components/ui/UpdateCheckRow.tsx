@@ -72,7 +72,7 @@ const UpdateCheckRow: React.FC<UpdateCheckRowProps> = React.memo(({ status, erro
         )}
       </View>
       {status === 'error' && errorMessage ? (
-        <Text style={styles.errorDetail} numberOfLines={3}>
+        <Text style={styles.errorDetail}>
           {errorMessage}
         </Text>
       ) : null}

@@ -78,11 +78,15 @@ const loadThemeMode = (): ThemeMode => {
   return saved === 'light' ? 'light' : 'dark';
 };
 
+const loadShowAfterPrayerShortcut = (): boolean =>
+  storage.getBoolean('showAfterPrayerShortcut') ?? true;
+
 interface SettingsState {
   notifications: NotificationSettings;
   reminderTypes: ReminderTypes;
   athkarFontSize: number;
   themeMode: ThemeMode;
+  showAfterPrayerShortcut: boolean;
   updateNotificationSetting: (
     key: keyof NotificationSettings,
     value: boolean | number
@@ -91,9 +95,14 @@ interface SettingsState {
   rescheduleAllNotifications: () => Promise<void>;
   setAthkarFontSize: (size: number) => void;
   setThemeMode: (mode: ThemeMode) => void;
+  setShowAfterPrayerShortcut: (show: boolean) => void;
   clearStore: () => Promise<void>;
   reconcileNotificationPermission: () => Promise<boolean>;
+  restoreFromBackup: (data: SettingsBackup) => void;
 }
+
+export type SettingsBackup = Pick<SettingsState,
+  'notifications' | 'reminderTypes' | 'athkarFontSize' | 'themeMode' | 'showAfterPrayerShortcut'>;
 
 // ─── Store ────────────────────────────────────────────────────
 
@@ -102,6 +111,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   reminderTypes:  loadReminderTypes(),
   athkarFontSize: loadFontSize(),
   themeMode:      loadThemeMode(),
+  showAfterPrayerShortcut: loadShowAfterPrayerShortcut(),
 
   updateNotificationSetting: (
     key: keyof NotificationSettings,
@@ -156,6 +166,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ themeMode: mode });
   },
 
+  setShowAfterPrayerShortcut: (show: boolean) => {
+    storage.set('showAfterPrayerShortcut', show);
+    set({ showAfterPrayerShortcut: show });
+  },
+
   clearStore: async () => {
     storage.clearAll();
     set({
@@ -163,7 +178,23 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       reminderTypes: {},
       athkarFontSize: 24,
       themeMode: 'dark',
+      showAfterPrayerShortcut: true,
     });
     await get().rescheduleAllNotifications();
+  },
+
+  restoreFromBackup: (data) => {
+    storage.set('notificationSettings', JSON.stringify(data.notifications));
+    storage.set('reminderTypes', JSON.stringify(data.reminderTypes));
+    storage.set('athkarFontSize', data.athkarFontSize);
+    storage.set('themeMode', data.themeMode);
+    storage.set('showAfterPrayerShortcut', data.showAfterPrayerShortcut);
+    set({
+      notifications: data.notifications,
+      reminderTypes: data.reminderTypes,
+      athkarFontSize: data.athkarFontSize,
+      themeMode: data.themeMode,
+      showAfterPrayerShortcut: data.showAfterPrayerShortcut,
+    });
   },
 }));

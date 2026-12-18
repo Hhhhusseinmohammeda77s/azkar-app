@@ -25,7 +25,7 @@ const dayForms = { one: 'يوم', two: 'يومان', few: 'أيام', many: 'ي�
 const wardForms = { one: 'ورد', two: 'وردان', few: 'أوراد', many: 'وردًا' };
 
 const WeeklyStatsScreen = () => {
-  const { colors, glassStyles, createStyles } = useAppTheme();
+  const { colors, glassStyles, createStyles, fontScale } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const completionHistory = useStreakStore((state) => state.completionHistory);
   const getWeeklyStats = useStreakStore((state) => state.getWeeklyStats);
@@ -75,7 +75,7 @@ const WeeklyStatsScreen = () => {
             {stats.days.map((day) => (
               <View
                 key={day.date}
-                style={styles.chartDay}
+                style={[styles.chartDay, fontScale > 1 && styles.chartDayLargeText]}
                 accessible={true}
                 accessibilityLabel={`${day.dayLabel}: ${pluralize(day.completedWards, wardForms)}؛ الصباح ${day.morning ? 'مكتمل' : 'لم يكتمل'}، المساء ${day.evening ? 'مكتمل' : 'لم يكتمل'}، النوم ${day.sleep ? 'مكتمل' : 'لم يكتمل'}`}
               >
@@ -182,15 +182,16 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   header: { alignItems: 'flex-end', marginBottom: spacing.lg },
   headerTitle: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.xl, color: colors.textPrimary },
   headerSubtitle: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.base, color: colors.textSecondary, textAlign: 'auto', marginTop: spacing.xs },
-  summaryRow: { flexDirection: 'row-reverse', gap: spacing.md, marginBottom: spacing.md },
-  summaryCard: { flex: 1, alignItems: 'center', padding: spacing.md, gap: spacing.xs },
+  summaryRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: spacing.md, marginBottom: spacing.md },
+  summaryCard: { flexGrow: 1, flexBasis: 130, alignItems: 'center', padding: spacing.md, gap: spacing.xs },
   summaryNumber: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, textAlign: 'center' },
   summaryLabel: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.textSecondary },
   definition: { fontFamily: typography.fonts.ui, fontSize: 13, lineHeight: 20, color: colors.textSecondary, textAlign: 'center', marginTop: spacing.xs },
   sectionCard: { padding: spacing.md, marginBottom: spacing.md },
   sectionTitle: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, textAlign: 'auto', marginBottom: spacing.md },
-  chart: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', height: 224 },
-  chartDay: { flex: 1, alignItems: 'center', gap: spacing.sm },
+  chart: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: spacing.xs, minHeight: 224 },
+  chartDay: { flexGrow: 1, flexBasis: 40, alignItems: 'center', justifyContent: 'flex-end', gap: spacing.sm },
+  chartDayLargeText: { flexBasis: '45%' },
   wardCount: { fontFamily: typography.fonts.uiBold, fontSize: 13, color: colors.textPrimary },
   barTrack: { width: 26, height: 144, justifyContent: 'flex-end', backgroundColor: colors.surface, borderRadius: radius.sm, overflow: 'hidden' },
   barFill: { width: '100%', minHeight: 3, borderRadius: radius.sm },
@@ -209,8 +210,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   bestDayDetail: { fontFamily: typography.fonts.ui, fontSize: 13, color: colors.primary },
   trendRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
   trendLabel: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base },
-  comparisonRow: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.surfaceBorder, gap: spacing.sm },
-  comparisonLabel: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.base, color: colors.textPrimary },
+  comparisonRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.surfaceBorder, gap: spacing.sm },
+  comparisonLabel: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.base, color: colors.textPrimary, flexShrink: 1 },
   comparisonValues: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.textPrimary, textAlign: 'left' },
   previousValue: { fontFamily: typography.fonts.ui, fontSize: 13, color: colors.textSecondary },
   comparisonNote: { fontFamily: typography.fonts.ui, fontSize: 13, lineHeight: 20, color: colors.textSecondary, textAlign: 'auto', marginTop: spacing.md },

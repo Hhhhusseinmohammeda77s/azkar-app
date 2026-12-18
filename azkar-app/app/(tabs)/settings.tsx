@@ -7,6 +7,8 @@ import Slider from '@react-native-community/slider';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { useSharedValue, useAnimatedStyle, withTiming, interpolateColor } from 'react-native-reanimated';
+import { File, Paths } from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
 import { spacing, radius, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useSettingsStore } from '@/store/useSettingsStore';
@@ -15,16 +17,18 @@ import { usePreferenceStore } from '@/store/usePreferenceStore';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { useStreakStore } from '@/store/useStreakStore';
 import { requestNotificationPermission, clearNotificationIgnoreState, getHabitSuggestion } from '@/hooks/useNotifications';
-import type { NotificationSettings, Zekr } from '@/types/athkar';
+import type { NotificationSettings } from '@/types/athkar';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useUpdates } from '@/hooks/useUpdates';
 import UpdateCheckRow from '@/components/ui/UpdateCheckRow';
 import { useToast } from '@/components/ui/Toast';
 import { createMMKV } from 'react-native-mmkv';
 import { getOwnedStorageKey } from '@/utils/localOwnerStorage';
-import { SEARCH_HISTORY_KEY } from '@/app/search';
+import { SEARCH_HISTORY_KEY } from '@/utils/searchHistoryStorage';
 import { pluralize } from '@/utils/pluralize';
-import { DEFAULT_MOMENT_WINDOWS, getMomentLabel, getMomentWindows, setMomentWindows, setNightModeOverride, type Moment } from '@/utils/moments';
+import { DEFAULT_MOMENT_WINDOWS, getMomentLabel, getMomentWindows, setMomentWindows, setNightModeOverride, useMomentSettings, type Moment } from '@/utils/moments';
+import { createBackup, restoreParsedBackup, RestoreFailedError } from '@/utils/restoreBackup';
+import { InvalidBackupError, parseBackup, type ParsedBackup } from '@/utils/backup';
 
 type Windows = ReturnType<typeof getMomentWindows>;
 type TimeMethod = 'clock' | 'habit' | 'prayer';
@@ -157,6 +161,8 @@ const MomentWindowEditor = () => {
   const [windows, setWindows] = useState<Windows>(readWindows);
   const [retryKey, setRetryKey] = useState(0);
   const { showToast } = useToast();
+  const storedWindows = useMomentSettings().windows;
+  useEffect(() => { setWindows(storedWindows); }, [storedWindows]);
 
   function changeBound(moment: Moment, bound: 0 | 1, hour: number, minute: number) {
     const previous = windows;
@@ -334,76 +340,94 @@ const AlignmentPill = ({ title, isActive, onPress }: { title: string; isActive: 
   );
 };
 
-function plainObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object') return false;
-  const proto: unknown = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
-
-interface Backup {
-  version: 1;
-  customAthkar: Record<string, Zekr>;
-  editedAthkar: Record<string, Partial<Zekr>>;
-  deletedAthkar: Record<string, boolean>;
-  favorites: string[];
-}
-
-function validBackup(value: unknown): value is Backup {
-  return plainObject(value) && value.version === 1 &&
-    plainObject(value.customAthkar) && Object.values(value.customAthkar).every(entry =>
-      plainObject(entry) && typeof entry.text === 'string' && typeof entry.category === 'string') &&
-    plainObject(value.editedAthkar) && Object.values(value.editedAthkar).every(plainObject) &&
-    plainObject(value.deletedAthkar) && Object.values(value.deletedAthkar).every(flag => typeof flag === 'boolean') &&
-    Array.isArray(value.favorites) && value.favorites.every(id => typeof id === 'string');
-}
 
 const BackupCard = () => {
   const { colors, glassStyles, createStyles } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const [paste, setPaste] = useState('');
-  const [status, setStatus] = useState<'success' | 'invalid' | 'shareError' | null>(null);
+  const [status, setStatus] = useState<'success' | 'invalid' | 'shareError' | 'restoreError' | 'rollbackError' | 'reminderError' | null>(null);
+  const [busy, setBusy] = useState<'export' | 'import' | null>(null);
 
   const exportBackup = async () => {
+    if (busy) return;
     setStatus(null);
+    setBusy('export');
     try {
-      const { customAthkar, editedAthkar, deletedAthkar } = useCustomZekrStore.getState();
-      const { favorites } = usePreferenceStore.getState();
-      const data = { version: 1, exportedAt: new Date().toISOString(), customAthkar, editedAthkar, deletedAthkar, favorites };
-      await Share.share({ message: JSON.stringify(data, null, 2), title: 'نسخة احتياطية من أذكارك' });
+      const data = createBackup();
+      const text = JSON.stringify(data, null, 2);
+      if (Platform.OS !== 'web' && await Sharing.isAvailableAsync()) {
+        const day = new Date().toISOString().slice(0, 10);
+        const file = new File(Paths.cache, `azkar-backup-${day}.json`);
+        if (file.exists) file.delete();
+        file.create();
+        file.write(text);
+        await Sharing.shareAsync(file.uri, { mimeType: 'application/json', dialogTitle: 'نسخة احتياطية من أذكارك' });
+      } else {
+        await Share.share({ message: text, title: 'نسخة احتياطية من أذكارك' });
+      }
     } catch {
       setStatus('shareError');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const performImport = async (data: ParsedBackup) => {
+    if (busy) return;
+    setStatus(null);
+    setBusy('import');
+    try {
+      const remindersUpdated = await restoreParsedBackup(data);
+      setPaste('');
+      setStatus(remindersUpdated ? 'success' : 'reminderError');
+    } catch (error) {
+      // Keep the pasted backup on every failure so it can be retried or saved.
+      setStatus(error instanceof RestoreFailedError && error.rollbackFailed ? 'rollbackError' : 'restoreError');
+    } finally {
+      setBusy(null);
     }
   };
 
   const importBackup = () => {
+    if (busy) return;
+    let data: ParsedBackup;
     try {
-      const data: unknown = JSON.parse(paste);
-      if (!validBackup(data)) throw new Error('Invalid backup');
-      const { addCustomZekr, editZekr, deleteZekr } = useCustomZekrStore.getState();
-      // addCustomZekr generates new IDs for imported custom entries.
-      for (const { category, ...rest } of Object.values(data.customAthkar)) addCustomZekr(category, rest);
-      for (const [id, changes] of Object.entries(data.editedAthkar)) editZekr(id, changes);
-      for (const [id, deleted] of Object.entries(data.deletedAthkar)) if (deleted === true) deleteZekr(id);
-      for (const id of data.favorites) {
-        const { favorites, toggleFavorite } = usePreferenceStore.getState();
-        if (!favorites.includes(id)) toggleFavorite(id);
-      }
-      setPaste('');
-      setStatus('success');
-    } catch {
-      setStatus('invalid');
+      // Parse and validate once; the parsed object is what gets restored.
+      data = parseBackup(paste);
+    } catch (error) {
+      setStatus(error instanceof SyntaxError || error instanceof InvalidBackupError ? 'invalid' : 'restoreError');
+      return;
+    }
+    if (data.version === 1) {
+      void performImport(data);
+      return;
+    }
+    const message = 'سيستبدل هذا الاستيراد بياناتك الحالية المشمولة بالنسخة. صدّر نسخة احتياطية أولاً إذا أردت الاحتفاظ بها. هل تريد المتابعة؟';
+    if (Platform.OS === 'web') {
+      if (window.confirm(message)) void performImport(data);
+    } else {
+      Alert.alert('استبدال البيانات المشمولة', message, [
+        { text: 'إلغاء', style: 'cancel' },
+        { text: 'استيراد واستبدال', style: 'destructive', onPress: () => { void performImport(data); } },
+      ]);
     }
   };
 
   return (
     <View style={[glassStyles.glassPanel, styles.backupCard]}>
       <Text style={styles.windowLabel}>نسخة احتياطية</Text>
-      <ChoicePill label="تصدير نسخة احتياطية" onPress={exportBackup} />
-      <TextInput multiline style={styles.importInput} accessibilityLabel="نص النسخة الاحتياطية للاستيراد" value={paste} onChangeText={text => { setPaste(text); setStatus(null); }}
+      <Text style={styles.backupScope}>
+        تشمل النسخة: أذكارك المضافة والمعدلة والمحذوفة، المفضلة والترتيب المخصص، حجم الخط العام والمخصص لكل ذكر، المظهر، إظهار اختصار أذكار بعد السلام، نوافذ اللحظات والوضع الليلي، أوقات التذكيرات وتفعيلها ونوعها وحالة إيقافها المؤقت، تقدم اليوم، السلاسل وسجل الإكمال والإحصائيات، وسجل البحث.
+      </Text>
+      <Text style={styles.backupScope}>
+        لا تشمل الحساب أو كلمة المرور أو رموز الدخول أو صلاحية الإشعارات. الاستيراد من الإصدار 2 يستبدل البيانات المشمولة؛ الإصدار 1 يدمج أذكارك المضافة والمعدلة والمفضلة مع الحالية ولا يمس الإعدادات أو التقدم. تُصدَّر النسخة ملفاً باسم azkar-backup-YYYY-MM-DD.json تشاركه أو تحفظه حيث تشاء، وللاستيراد الصق محتوى الملف في الخانة أسفل.
+      </Text>
+      <ChoicePill label={busy === 'export' ? 'جارٍ تجهيز النسخة…' : 'تصدير نسخة احتياطية'} disabled={busy !== null} onPress={exportBackup} />
+      <TextInput multiline style={styles.importInput} accessibilityLabel="نص النسخة الاحتياطية للاستيراد" value={paste} editable={busy === null} onChangeText={text => { setPaste(text); setStatus(null); }}
         placeholder="الصق نص النسخة الاحتياطية هنا…" placeholderTextColor={colors.textSecondary} autoCapitalize="none" autoCorrect={false} />
-      <ChoicePill label="استيراد" onPress={importBackup} />
+      <ChoicePill label={busy === 'import' ? 'جارٍ الاستيراد…' : 'استيراد'} disabled={busy !== null || paste.trim().length === 0} onPress={importBackup} />
       {status && <Text accessibilityLiveRegion="polite" style={[styles.statusText, status !== 'success' && styles.errorText]}>
-        {status === 'success' ? 'تم الاستيراد بنجاح' : status === 'invalid' ? 'ملف غير صالح — تأكد من نص النسخة الاحتياطية' : 'تعذّرت مشاركة النسخة الاحتياطية'}
+        {status === 'success' ? 'تم الاستيراد بنجاح' : status === 'invalid' ? 'ملف غير صالح — تأكد من نص النسخة الاحتياطية' : status === 'shareError' ? 'تعذّرت مشاركة النسخة الاحتياطية' : status === 'reminderError' ? 'تم استيراد البيانات، لكن تعذّر تحديث التذكيرات. راجع أوقاتها وصلاحية الإشعارات.' : status === 'rollbackError' ? 'تعذّر إكمال الاستيراد، وقد تكون بعض البيانات استُبدلت بالفعل. احتفظ بنسختك الاحتياطية، وصدّر نسخة من الحالة الحالية قبل أي محاولة أخرى.' : 'تعذّر استيراد البيانات ولم يتغير شيء. احتفظ بنسختك وحاول مرة أخرى.'}
       </Text>}
     </View>
   );
@@ -411,9 +435,11 @@ const BackupCard = () => {
 
 // ─── الشاشة الرئيسية ─────────────────────────────────────────
 const SettingsScreen = () => {
-  const { colors, glassStyles, glows, createStyles } = useAppTheme();
+  const { colors, glassStyles, glows, createStyles, fontScale } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const themeMode = useSettingsStore((s) => s.themeMode);
+  const showAfterPrayerShortcut = useSettingsStore((s) => s.showAfterPrayerShortcut);
+  const setShowAfterPrayerShortcut = useSettingsStore((s) => s.setShowAfterPrayerShortcut);
   const setThemeMode = useSettingsStore((s) => s.setThemeMode);
   const athkarFontSize = useSettingsStore((s) => s.athkarFontSize);
   const setFontSize = useSettingsStore((s) => s.setAthkarFontSize);
@@ -582,6 +608,25 @@ const SettingsScreen = () => {
         <Text style={styles.hint}>{`إذا تجاهلت تذكيراً ${pluralize(3, { one: 'مرة', two: 'مرتان', few: 'مرات', many: 'مرة' })} متتالية يتوقف أسبوعاً، ثم يعود بتذكير أسبوعي واحد.`}</Text>
 
         <Text style={styles.sectionTitle}>القراءة والمظهر</Text>
+        <View style={[glassStyles.glassPanel, styles.shortcutSetting, fontScale > 1.3 && styles.shortcutSettingLargeText]}>
+          <View style={styles.shortcutSettingTextGroup}>
+            <Text style={styles.shortcutSettingTitle}>اختصار أذكار بعد السلام</Text>
+            <Text style={styles.shortcutSettingDescription}>
+              إظهار اختصار الفئة أسفل الورد الرئيسي في شاشة الآن.
+            </Text>
+          </View>
+          <Switch
+            value={showAfterPrayerShortcut}
+            onValueChange={setShowAfterPrayerShortcut}
+            trackColor={{ false: colors.track, true: colors.primary }}
+            thumbColor={colors.textPrimary}
+            style={styles.shortcutSwitch}
+            accessibilityRole="switch"
+            accessibilityLabel="إظهار اختصار أذكار بعد السلام"
+            accessibilityHint="إظهار اختصار الفئة أسفل الورد الرئيسي في شاشة الآن"
+            accessibilityState={{ checked: showAfterPrayerShortcut }}
+          />
+        </View>
         <Text style={styles.sliderLabel}>حجم خط الأذكار</Text>
         <View style={styles.fontSizeRow}>
           {fontSizes.map((size) => (
@@ -658,6 +703,47 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm,
     color: colors.textSecondary, textAlign: 'auto', marginBottom: spacing.sm, marginTop: spacing.lg,
   },
+  shortcutSetting: {
+    minHeight: 72,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  shortcutSettingLargeText: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+  },
+  shortcutSettingTextGroup: {
+    flex: 1,
+    flexShrink: 1,
+    minWidth: 180,
+  },
+  shortcutSettingTitle: {
+    fontFamily: typography.fonts.uiBold,
+    fontSize: typography.sizes.base,
+    lineHeight: typography.sizes.base * typography.lineHeights.ui,
+    color: colors.textPrimary,
+    textAlign: 'auto',
+    writingDirection: 'rtl',
+  },
+  shortcutSettingDescription: {
+    marginTop: spacing.xs,
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.sm,
+    lineHeight: typography.sizes.sm * typography.lineHeights.ui,
+    color: colors.textSecondary,
+    textAlign: 'auto',
+    writingDirection: 'rtl',
+  },
+  shortcutSwitch: {
+    minWidth: 51,
+    minHeight: 48,
+    alignSelf: 'center',
+  },
   permissionWarning: {
     fontFamily: typography.fonts.ui, fontSize: typography.sizes.xs, color: colors.dangerText, textAlign: 'auto',
     lineHeight: typography.sizes.xs * typography.lineHeights.ui, marginBottom: spacing.sm,
@@ -667,16 +753,18 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   windowLabel: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, textAlign: 'auto' },
   windowBound: { gap: spacing.xs },
   methodRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: spacing.sm, marginVertical: spacing.md },
-  typeRow: { width: '100%', flexDirection: 'row-reverse', gap: spacing.sm },
+  typeRow: { width: '100%', flexDirection: 'row-reverse', flexWrap: 'wrap', gap: spacing.sm },
   choicePill: { borderWidth: 1, borderColor: colors.textSecondary, backgroundColor: colors.surface, borderRadius: radius.full,
     alignItems: 'center', justifyContent: 'center', minHeight: 48, minWidth: 48, paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
   selectedPill: { borderColor: colors.primary, backgroundColor: colors.primary },
   disabledPill: { opacity: 0.5 },
   choiceText: { color: colors.textPrimary, fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm },
   selectedText: { color: colors.background },
-  habitRow: { width: '100%', flexDirection: 'row-reverse' },
+  habitRow: { width: '100%', flexDirection: 'row-reverse', flexWrap: 'wrap', gap: spacing.sm },
   hint: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.xs, color: colors.textSecondary, textAlign: 'auto' },
   backupCard: { padding: spacing.md, gap: spacing.sm },
+  backupScope: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary,
+    textAlign: 'auto', lineHeight: typography.sizes.sm * typography.lineHeights.ui },
   importInput: { minHeight: 90, padding: spacing.sm, textAlignVertical: 'top', textAlign: 'auto', color: colors.textPrimary,
     fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, backgroundColor: colors.surfaceHighlight,
     borderColor: colors.surfaceBorder, borderWidth: 1, borderRadius: radius.md },
@@ -689,7 +777,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     textAlign: 'auto', marginRight: spacing.sm, flexShrink: 1 },
   rowControls: { flexDirection: 'row-reverse', alignItems: 'center', gap: spacing.sm },
   switchControl: { marginLeft: spacing.sm },
-  timePickerContainer: { flexDirection: 'row-reverse', alignItems: 'center', gap: spacing.xs },
+  timePickerContainer: { flexDirection: 'row-reverse', alignItems: 'center', flexWrap: 'wrap', gap: spacing.xs },
   timeInput: {
     fontFamily: typography.fonts.ui, fontSize: typography.sizes.base,
     color: colors.textPrimary, backgroundColor: colors.surfaceHighlight,
@@ -708,7 +796,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   alignmentRow: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: spacing.md, marginBottom: spacing.md },
   alignmentText: { fontSize: typography.sizes.sm },
   fontPillWrapper: { flex: 1, minWidth: 48, minHeight: 48 },
-  fontPill: { minHeight: 48, borderRadius: radius.full, borderWidth: 1, borderColor: colors.textSecondary, justifyContent: 'center', alignItems: 'center', width: '100%' },
+  fontPill: { minHeight: 48, borderRadius: radius.full, borderWidth: 1, borderColor: colors.textSecondary, justifyContent: 'center', alignItems: 'center', width: '100%', paddingVertical: spacing.xs },
   fontPillText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base },
   androidGlowFix: { borderWidth: 1.5, borderColor: colors.primary },
   previewCard: { padding: spacing.lg, borderLeftWidth: 3, borderLeftColor: colors.primary },
@@ -718,7 +806,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     textAlign: 'auto', writingDirection: 'rtl',
   },
   restoreSection: { marginTop: spacing.xl, padding: spacing.md, borderColor: colors.dangerTextBorder },
-  restoreHeader: { flexDirection: 'row-reverse', alignItems: 'center', marginBottom: spacing.xs },
+  restoreHeader: { flexDirection: 'row-reverse', alignItems: 'center', flexWrap: 'wrap', gap: spacing.xs, marginBottom: spacing.xs },
   restoreSectionTitle: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.dangerText, textAlign: 'auto' },
   restoreCountText: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary,
     textAlign: 'auto', marginBottom: spacing.md },
@@ -743,17 +831,17 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   emailText: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary, textAlign: 'right', width: '100%', marginTop: 2 },
   guestWarningText: { fontFamily: typography.fonts.ui, fontSize: 12, color: colors.textSecondary, textAlign: 'auto', width: '100%', marginTop: 4, lineHeight: 16 },
   badgeRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm },
-  badge: { flexDirection: 'row-reverse', alignItems: 'center', borderWidth: 1, borderRadius: radius.full, paddingVertical: 2, paddingHorizontal: spacing.sm },
+  badge: { flexDirection: 'row-reverse', alignItems: 'center', flexShrink: 1, borderWidth: 1, borderRadius: radius.full, paddingVertical: 2, paddingHorizontal: spacing.sm },
   badgeBorder: { borderColor: colors.primarySoftBorder },
   badgeIcon: { marginLeft: 4 },
   accountButtonIcon: { marginLeft: 6 },
   actionIcon: { marginLeft: spacing.sm },
-  badgeText: { fontFamily: typography.fonts.ui, fontSize: 10, color: colors.primary },
+  badgeText: { fontFamily: typography.fonts.ui, fontSize: 10, color: colors.primary, flexShrink: 1 },
   offlineText: { color: colors.secondary },
   syncRetryButton: { minHeight: 48, minWidth: 48, justifyContent: 'center', flexShrink: 1 },
   syncRetryText: { fontFamily: typography.fonts.ui, fontSize: 12, lineHeight: 18, color: colors.dangerText, textAlign: 'auto' },
   logoutButton: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.dangerBorder,
-    borderRadius: radius.md, paddingVertical: spacing.sm, marginTop: spacing.md, backgroundColor: colors.dangerSurface },
+    borderRadius: radius.md, minHeight: 48, paddingVertical: spacing.sm, marginTop: spacing.md, backgroundColor: colors.dangerSurface },
   pressed: { opacity: 0.85 },
   logoutPressed: { opacity: 0.8 },
   loading: { opacity: 0.6 },

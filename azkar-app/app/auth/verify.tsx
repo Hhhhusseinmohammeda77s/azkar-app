@@ -19,7 +19,7 @@ import { AUTH_REDIRECT_URL, arabicAuthErrorMessage } from '@/utils/authCallback'
 const RESEND_COOLDOWN_SECONDS = 60;
 
 const VerifyScreen = () => {
-  const { colors, glassStyles, createStyles, reduceMotion } = useAppTheme();
+  const { colors, glassStyles, createStyles, fontScale, reduceMotion } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const router = useRouter();
   const { email } = useLocalSearchParams<{ email?: string }>();
@@ -72,7 +72,7 @@ const VerifyScreen = () => {
   const canResend = (email ?? '').trim().includes('@') && !resendLoading && cooldown <= 0;
 
   return (
-    <ScrollView contentContainerStyle={styles.scrollContent}>
+    <ScrollView contentContainerStyle={[styles.scrollContent, fontScale > 1 && styles.scrollContentLargeText]}>
       <Animated.View
         entering={reduceMotion ? undefined : FadeInDown.delay(100).springify().damping(15)}
         style={styles.container}
@@ -144,6 +144,10 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: spacing.lg,
   },
+  scrollContentLargeText: {
+    justifyContent: 'flex-start',
+    paddingVertical: spacing.lg,
+  },
   container: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -209,7 +213,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   btnResend: {
     backgroundColor: colors.primary,
-    height: 48,
+    minHeight: 48,
+    paddingVertical: spacing.xs,
     width: '100%',
     borderRadius: radius.md,
     justifyContent: 'center',
@@ -223,7 +228,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     backgroundColor: 'transparent',
     borderWidth: 1,
     borderColor: colors.surfaceBorder,
-    height: 48,
+    minHeight: 48,
+    paddingVertical: spacing.xs,
     width: '100%',
     borderRadius: radius.md,
     justifyContent: 'center',

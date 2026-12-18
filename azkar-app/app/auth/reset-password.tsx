@@ -18,7 +18,7 @@ import { arabicAuthErrorMessage, sendFreshAuthLink } from '@/utils/authCallback'
 import { supabase } from '@/utils/supabase';
 
 export default function ResetPasswordScreen() {
-  const { colors, glassStyles, createStyles } = useAppTheme();
+  const { colors, glassStyles, createStyles, fontScale } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const router = useRouter();
   const { recovery } = useLocalSearchParams<{ recovery?: string }>();
@@ -102,7 +102,7 @@ export default function ResetPasswordScreen() {
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
-      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={[styles.scrollContent, fontScale > 1 && styles.scrollContentLargeText]} keyboardShouldPersistTaps="handled">
         <View style={[styles.card, glassStyles.glassPanelLg]}>
           <Ionicons accessible={false} name="lock-open-outline" size={40} color={colors.primary} />
           <Text style={styles.title}>إعادة تعيين كلمة المرور</Text>
@@ -197,6 +197,9 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     justifyContent: 'center',
     padding: spacing.lg,
   },
+  scrollContentLargeText: {
+    justifyContent: 'flex-start',
+  },
   card: {
     padding: spacing.lg,
     alignItems: 'center',
@@ -248,9 +251,10 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   button: {
     alignSelf: 'stretch',
-    height: 48,
     borderRadius: radius.md,
     backgroundColor: colors.primary,
+    minHeight: 48,
+    paddingVertical: spacing.xs,
     alignItems: 'center',
     justifyContent: 'center',
   },

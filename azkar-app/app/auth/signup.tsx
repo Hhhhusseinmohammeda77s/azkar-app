@@ -19,7 +19,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { arabicAuthErrorMessage } from '@/utils/authCallback';
 
 const SignupScreen = () => {
-  const { colors, glassStyles, createStyles, reduceMotion } = useAppTheme();
+  const { colors, glassStyles, createStyles, fontScale, reduceMotion } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const router = useRouter();
   const signUp = useAuthStore((s) => s.signUp);
@@ -63,7 +63,7 @@ const SignupScreen = () => {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       style={styles.container}
     >
-      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={[styles.scrollContent, fontScale > 1 && styles.scrollContentLargeText]} keyboardShouldPersistTaps="handled">
         <Animated.View
           entering={reduceMotion ? undefined : FadeInDown.delay(100).springify().damping(15)}
           style={styles.headerContainer}
@@ -223,6 +223,10 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     marginTop: 6,
   },
 
+  scrollContentLargeText: {
+    justifyContent: 'flex-start',
+  },
+
   // ─── Form Card ──────────────────────────────────────────────
   formCard: {
     padding: spacing.lg,
@@ -262,7 +266,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     marginBottom: spacing.md,
-    height: 48,
+    minHeight: 48,
   },
   inputIcon: {
     marginLeft: spacing.xs,
@@ -280,7 +284,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   input: {
     flex: 1,
-    height: '100%',
+    paddingVertical: spacing.xs,
     color: colors.textPrimary,
     fontFamily: typography.fonts.ui,
     fontSize: 14,
@@ -288,7 +292,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   btnSubmit: {
     backgroundColor: colors.primary,
-    height: 48,
+    minHeight: 48,
+    paddingVertical: spacing.xs,
     borderRadius: radius.md,
     justifyContent: 'center',
     alignItems: 'center',
@@ -305,7 +310,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     color: colors.background,
   },
   btnSecondary: {
-    height: 48,
+    minHeight: 48,
+    paddingVertical: spacing.xs,
     borderRadius: radius.md,
     justifyContent: 'center',
     alignItems: 'center',

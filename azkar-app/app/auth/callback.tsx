@@ -29,7 +29,7 @@ import {
 } from '@/utils/authCallback';
 
 const CallbackScreen = () => {
-  const { colors, glassStyles, createStyles, reduceMotion } = useAppTheme();
+  const { colors, glassStyles, createStyles, fontScale, reduceMotion } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const router = useRouter();
 
@@ -120,7 +120,7 @@ const CallbackScreen = () => {
       style={styles.keyboardContainer}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
-      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={[styles.scrollContent, fontScale > 1 && styles.scrollContentLargeText]} keyboardShouldPersistTaps="handled">
         <Animated.View
           entering={reduceMotion ? undefined : FadeInDown.delay(100).springify().damping(15)}
           style={styles.container}
@@ -215,6 +215,9 @@ const createScreenStyles = (colors: Colors) =>
       paddingHorizontal: spacing.lg,
       paddingVertical: spacing.lg,
     },
+    scrollContentLargeText: {
+      justifyContent: 'flex-start',
+    },
     container: {
       alignItems: 'center',
       justifyContent: 'center',
@@ -289,7 +292,8 @@ const createScreenStyles = (colors: Colors) =>
     },
     btnSubmit: {
       backgroundColor: colors.primary,
-      height: 48,
+      minHeight: 48,
+      paddingVertical: spacing.xs,
       width: '100%',
       borderRadius: radius.md,
       justifyContent: 'center',
@@ -301,7 +305,8 @@ const createScreenStyles = (colors: Colors) =>
       color: colors.background,
     },
     btnSecondary: {
-      height: 48,
+      minHeight: 48,
+      paddingVertical: spacing.xs,
       width: '100%',
       borderRadius: radius.md,
       justifyContent: 'center',

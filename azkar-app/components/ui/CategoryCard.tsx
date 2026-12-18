@@ -2,7 +2,7 @@
 // بطاقة الفئة في قائمة المجموعة
 
 import React, { useCallback, useMemo, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, Modal } from 'react-native';
+import { View, Text, StyleSheet, Pressable, Modal, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
@@ -126,10 +126,10 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
             accessibilityRole="button"
           >
             <View style={styles.textContainer}>
-              <Text style={styles.title} numberOfLines={2}>
+              <Text style={styles.title}>
                 {category}
               </Text>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: 4 }}>
+              <View style={styles.subtitleRow}>
                 <Text style={styles.subtitle}>
                   {pluralize(athkarCount, {
                     one: 'ذكر',
@@ -164,30 +164,32 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
           onRequestClose={() => setResumeModalVisible(false)}
         >
           <View style={styles.modalOverlay}>
-            <View style={styles.resumeModalContainer}>
-              <Text style={styles.resumeModalTitle}>جلسة غير مكتملة</Text>
-              <Text style={styles.resumeModalText}>
-                وجدنا جلسة غير مكتملة لـ "{category}"، هل ترغب في الاستمرار؟
-              </Text>
-              <View style={styles.resumeModalButtons}>
-                <Pressable
-                  style={[styles.resumeModalButton, styles.resumeModalButtonCancel]}
-                  onPress={handleRestart}
-                  accessibilityRole="button"
-                  accessibilityLabel="ابدأ من جديد مع حذف تقدم هذه الجلسة"
-                >
-                  <Text style={styles.resumeModalButtonTextCancel}>لا، ابدأ من جديد</Text>
-                </Pressable>
-                <Pressable
-                  style={[styles.resumeModalButton, styles.resumeModalButtonConfirm]}
-                  onPress={handleResume}
-                  accessibilityRole="button"
-                  accessibilityLabel={`متابعة الجلسة غير المكتملة في ${category}`}
-                >
-                  <Text style={styles.resumeModalButtonText}>نعم، استمر</Text>
-                </Pressable>
+            <ScrollView contentContainerStyle={styles.resumeModalScroll}>
+              <View style={styles.resumeModalContainer}>
+                <Text style={styles.resumeModalTitle}>جلسة غير مكتملة</Text>
+                <Text style={styles.resumeModalText}>
+                  وجدنا جلسة غير مكتملة لـ "{category}"، هل ترغب في الاستمرار؟
+                </Text>
+                <View style={styles.resumeModalButtons}>
+                  <Pressable
+                    style={[styles.resumeModalButton, styles.resumeModalButtonCancel]}
+                    onPress={handleRestart}
+                    accessibilityRole="button"
+                    accessibilityLabel="ابدأ من جديد مع حذف تقدم هذه الجلسة"
+                  >
+                    <Text style={styles.resumeModalButtonTextCancel}>لا، ابدأ من جديد</Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.resumeModalButton, styles.resumeModalButtonConfirm]}
+                    onPress={handleResume}
+                    accessibilityRole="button"
+                    accessibilityLabel={`متابعة الجلسة غير المكتملة في ${category}`}
+                  >
+                    <Text style={styles.resumeModalButtonText}>نعم، استمر</Text>
+                  </Pressable>
+                </View>
               </View>
-            </View>
+            </ScrollView>
           </View>
         </Modal>
       </>
@@ -213,6 +215,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   textContainer: {
     flex: 1,
+    flexShrink: 1,
     marginEnd: spacing.md,
   },
   title: {
@@ -221,6 +224,13 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     color: colors.textPrimary,
     textAlign: 'auto',
     marginBottom: spacing.xs,
+  },
+  subtitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    marginTop: 4,
   },
   subtitle: {
     fontFamily: typography.fonts.ui,
@@ -236,8 +246,12 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   modalOverlay: {
     flex: 1,
     backgroundColor: colors.overlay,
+  },
+  resumeModalScroll: {
+    flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'center',
+    paddingVertical: spacing.lg,
   },
   resumeModalContainer: {
     backgroundColor: colors.dialogBackground,
@@ -264,11 +278,13 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   resumeModalButtons: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.md,
     width: '100%',
   },
   resumeModalButton: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: '45%',
     minHeight: 48,
     justifyContent: 'center',
     paddingVertical: spacing.md,

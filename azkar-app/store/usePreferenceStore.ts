@@ -22,7 +22,10 @@ interface PreferenceState {
   removeReferencesForIds: (ids: string[]) => void;
   // Wave 3 (Toast undo): أعد مرجعيات ذكر محذوف — المفضلة وموضعه في الترتيب.
   restoreReferences: (id: string, wasFavorite: boolean, orderCategory: string | null, orderIndex: number, favoriteIndex: number) => void;
+  restoreFromBackup: (data: PreferencesBackup) => void;
 }
+
+export type PreferencesBackup = Pick<PreferenceState, 'favorites' | 'customOrders'>;
 
 export const usePreferenceStore = create<PreferenceState>((set, get) => ({
   favorites: loadFavorites(),
@@ -129,5 +132,11 @@ export const usePreferenceStore = create<PreferenceState>((set, get) => ({
     saveOwnedValue(storage, 'favorites', favorites);
     saveOwnedValue(storage, 'customOrders', customOrders);
     set({ favorites, customOrders });
+  },
+
+  restoreFromBackup: (data) => {
+    saveOwnedValue(storage, 'favorites', data.favorites);
+    saveOwnedValue(storage, 'customOrders', data.customOrders);
+    set({ favorites: data.favorites, customOrders: data.customOrders });
   }
 }));

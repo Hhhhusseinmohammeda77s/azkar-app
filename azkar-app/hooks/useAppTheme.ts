@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { StyleSheet, type ImageStyle, type TextStyle, type ViewStyle } from 'react-native';
+import { StyleSheet, useWindowDimensions, type ImageStyle, type TextStyle, type ViewStyle } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 import {
   getMomentColors,
@@ -12,9 +12,14 @@ import { getCurrentMoment, useMomentClock, useMomentSettings } from '@/utils/mom
 
 type AnyStyles = Record<string, ViewStyle | TextStyle | ImageStyle>;
 
+// RN scales fontSize AND explicit lineHeight with the system font scale
+// (Android TextAttributeProps uses SP units when allowFontScaling is on), so
+// lineHeight must NOT be multiplied manually — that double-scales (review R1).
+// fontScale is exposed only for layout adaptations (wrapping, growing bars).
 export const useAppTheme = () => {
   const mode = useSettingsStore((state) => state.themeMode);
   const systemReduceMotion = useReducedMotion();
+  const { fontScale } = useWindowDimensions();
   const { nightModeOverride } = useMomentSettings();
   const now = useMomentClock();
   const moment = getCurrentMoment(now);
@@ -45,6 +50,7 @@ export const useAppTheme = () => {
       baseMode: mode,
       moment,
       quietNight,
+      fontScale,
       reduceMotion,
       athkarFontSizeAdjustment,
       colors,
@@ -52,5 +58,5 @@ export const useAppTheme = () => {
       glassStyles,
       createStyles,
     };
-  }, [mode, moment, quietNight, systemReduceMotion]);
+  }, [mode, moment, quietNight, systemReduceMotion, fontScale]);
 };

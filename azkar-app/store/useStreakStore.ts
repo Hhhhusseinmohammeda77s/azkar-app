@@ -161,7 +161,12 @@ interface StreakState {
   }) => void;
   clearStore: () => void;
   hydrateForOwner: () => void;
+  restoreFromBackup: (data: StreakBackup) => void;
 }
+
+export type StreakBackup = Pick<StreakState,
+  'currentStreak' | 'longestStreak' | 'lastCompletedDate' | 'firstUseDate' |
+  'completionHistory' | 'graceUsedDates' | 'repairedYesterdayDates' | 'totalAthkarCount'>;
 
 interface PersistedStreakData {
   currentStreak?: number;
@@ -464,6 +469,22 @@ export const useStreakStore = create<StreakState>((set, get) => {
         graceUsedDates: saved.graceUsedDates ?? [],
         repairedYesterdayDates: saved.repairedYesterdayDates ?? [],
         totalAthkarCount: saved.totalAthkarCount ?? 0,
+      });
+      persist(get());
+    },
+
+    restoreFromBackup: (data) => {
+      // Pick persisted fields explicitly: never pass an imported object
+      // straight to set(), where extra keys could replace store actions.
+      set({
+        currentStreak: data.currentStreak,
+        longestStreak: data.longestStreak,
+        lastCompletedDate: data.lastCompletedDate,
+        firstUseDate: data.firstUseDate,
+        completionHistory: data.completionHistory,
+        graceUsedDates: data.graceUsedDates,
+        repairedYesterdayDates: data.repairedYesterdayDates,
+        totalAthkarCount: data.totalAthkarCount,
       });
       persist(get());
     },
