@@ -27,6 +27,7 @@ import {
   sendFreshAuthLink,
   type AuthEmailPurpose,
 } from '@/utils/authCallback';
+import { supabase } from '@/utils/supabase';
 
 const CallbackScreen = () => {
   const { colors, glassStyles, createStyles, fontScale, reduceMotion } = useAppTheme();
@@ -84,12 +85,26 @@ const CallbackScreen = () => {
 
   useEffect(() => {
     if (incomingUrl) return;
+    // Google sign-in and email links can land here after the session was
+    // already established elsewhere; a live session means success, not error.
+    let cancelled = false;
     const timer = setTimeout(() => {
-      setProcessing(false);
-      setErrorMsg('لم يصل رابط تأكيد. يمكنك طلب رابط جديد من هنا.');
-    }, 3000);
-    return () => clearTimeout(timer);
-  }, [incomingUrl]);
+      void supabase.auth.getSession().then(({ data }) => {
+        if (cancelled) return;
+        if (data.session) {
+          router.replace('/');
+        } else {
+          setProcessing(false);
+          setErrorMsg('لم يصل رابط تأكيد. يمكنك طلب رابط جديد من هنا.');
+        }
+      }).catch(() => {
+        if (cancelled) return;
+        setProcessing(false);
+        setErrorMsg('لم يصل رابط تأكيد. يمكنك طلب رابط جديد من هنا.');
+      });
+    }, 1500);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [incomingUrl, router]);
 
   const handleSendFreshLink = async () => {
     const normalizedEmail = email.trim();
