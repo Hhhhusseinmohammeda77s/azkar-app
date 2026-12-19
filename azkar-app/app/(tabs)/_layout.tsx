@@ -13,9 +13,17 @@ export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   // React Navigation's default bar is a fixed 49dp + inset, which clips tab
   // labels at large system font (owner screenshot). Grow the bar with the
-  // font scale, capped so extreme scales stay usable; include the bottom
-  // inset explicitly because setting height disables the automatic one.
-  const tabBarHeight = Math.round(58 * Math.min(Math.max(fontScale, 1), 1.5)) + insets.bottom;
+  // font scale; include the bottom inset explicitly because setting height
+  // disables the automatic one.
+  // Calculate height directly: icon(24) + gap(4) + labelLineHeight(at current fontScale)
+  // + verticalPadding*2 (top+bottom), minimum 58. No double fontScale multiplication.
+  const labelFontSize = typography.sizes.sm * fontScale;
+  const labelLineHeight = labelFontSize * typography.lineHeights.ui;
+  // Dynamic padding: scale with font but keep minimum touch targets
+  const verticalPadding = Math.max(8, Math.round(6 * fontScale));
+  // Total content height needed — use ceil to guarantee label never clips
+  const contentHeight = 24 + 4 + labelLineHeight + verticalPadding * 2;
+  const tabBarHeight = Math.ceil(Math.max(58, contentHeight)) + insets.bottom;
 
   return (
     <Tabs
@@ -36,8 +44,8 @@ export default function TabsLayout() {
           backgroundColor: colors.background,
           borderTopColor: colors.neutralDivider,
           height: tabBarHeight,
-          paddingBottom: insets.bottom,
-          paddingTop: 6,
+          paddingBottom: insets.bottom + verticalPadding,
+          paddingTop: verticalPadding,
         },
         tabBarLabelStyle: {
           fontFamily: typography.fonts.ui,
