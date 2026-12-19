@@ -1,6 +1,7 @@
 // utils/backup.ts
 // Backup creation and validation only. Native storage and notifications live in restoreBackup.ts.
 //
+//
 // Validation contract (round-4 review): parseBackup rebuilds EVERY section
 // from explicit allowed keys and rejects undeclared fields at every nesting
 // level before any store write. Imported objects are never passed through
@@ -14,11 +15,128 @@ import type { PreferencesBackup } from '@/store/usePreferenceStore';
 import type { SettingsBackup } from '@/store/useSettingsStore';
 import type { TasbeehBackup } from '@/store/useTasbeehStore';
 import type { StreakBackup } from '@/store/useStreakStore';
+import type { CustomGroupsBackup } from '@/store/useCustomGroupsStore';
+
+// Import dynamically to avoid circular dependency — load once at module init
+let builtinCategoryTitlesCache: Set<string> | null = null;
+let builtinGroupIdsCache: Set<string> | null = null;
+
+// Type declaration for test mock
+declare global {
+  var ATHKAR_GROUPS_MOCK: Array<{ id: string; categories: readonly string[] }> | undefined;
+}
+
+// Synchronous getter - checks global mock first (for tests), then uses require (for Metro)
+const getBuiltinCategoryTitles = (): Set<string> => {
+  if (builtinCategoryTitlesCache) return builtinCategoryTitlesCache;
+
+  let ATHKAR_GROUPS: any;
+  // First check for test mock
+  if (globalThis.ATHKAR_GROUPS_MOCK) {
+    ATHKAR_GROUPS = globalThis.ATHKAR_GROUPS_MOCK;
+  } else {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const mod = require('@/constants/groups');
+      ATHKAR_GROUPS = mod.ATHKAR_GROUPS;
+    } catch {
+      throw new Error('Builtin category titles not initialized. In tests, call initializeBuiltinDataForTests() first.');
+    }
+  }
+
+  const titles = new Set<string>();
+  const normalize = (title: string): string => title
+    .trim()
+    .replace(/[​-‏ـ]/g, '') // إزالة أحرف العرض الصفري (U+200B–U+200F) والتطويل (U+0640)
+    .replace(/[‪-‮⁦-⁩]/g, '') // إزالة محارف الاتجاه الخادعة
+    .replace(/[ؤئ]/g, 'ء')              // توحيد الهمزة المتوسطة/على السطر
+    .replace(/[ً-ٟ]/g, '') // إزالة التشكيل
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+  for (const group of ATHKAR_GROUPS) {
+    for (const cat of group.categories) {
+      titles.add(normalize(cat));
+    }
+  }
+  builtinCategoryTitlesCache = titles;
+  return titles;
+};
+
+const getBuiltinGroupIds = (): Set<string> => {
+  if (builtinGroupIdsCache) return builtinGroupIdsCache;
+
+  let ATHKAR_GROUPS: any;
+  if (globalThis.ATHKAR_GROUPS_MOCK) {
+    ATHKAR_GROUPS = globalThis.ATHKAR_GROUPS_MOCK;
+  } else {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const mod = require('@/constants/groups');
+      ATHKAR_GROUPS = mod.ATHKAR_GROUPS;
+    } catch {
+      throw new Error('Builtin group IDs not initialized. In tests, call initializeBuiltinDataForTests() first.');
+    }
+  }
+  builtinGroupIdsCache = new Set(ATHKAR_GROUPS.map((g: { id: string }) => g.id));
+  return builtinGroupIdsCache;
+};
+
+// For production (Expo Metro): use the require-based getters above
+// For tests (Node.js ES modules): call this function to pre-populate caches
+export const initializeBuiltinDataForTests = async (): Promise<void> => {
+  if (builtinCategoryTitlesCache && builtinGroupIdsCache) return;
+  // Use relative import with .ts extension for Node.js ES modules
+  // TypeScript is configured with allowImportingTsExtensions
+  const { ATHKAR_GROUPS } = await import('../constants/groups.ts');
+  const titles = new Set<string>();
+  const normalize = (title: string): string => title
+    .trim()
+    .replace(/[​-‏ـ]/g, '') // إزالة أحرف العرض الصفري (U+200B–U+200F) والتطويل (U+0640)
+    .replace(/[‪-‮⁦-⁩]/g, '') // إزالة محارف الاتجاه الخادعة
+    .replace(/[ؤئ]/g, 'ء')              // توحيد الهمزة المتوسطة/على السطر
+    .replace(/[ً-ٟ]/g, '') // إزالة التشكيل
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+  for (const group of ATHKAR_GROUPS) {
+    for (const cat of group.categories) {
+      titles.add(normalize(cat));
+    }
+  }
+  builtinCategoryTitlesCache = titles;
+  builtinGroupIdsCache = new Set(ATHKAR_GROUPS.map((g: { id: string }) => g.id));
+};
 
 export interface LegacyBackupV1 extends Omit<CustomizationsBackup, 'localFontOverrides'> {
   version: 1;
   exportedAt?: string;
   favorites: string[];
+}
+
+export interface CustomGroupBackup {
+  id: string;
+  title: string;
+  categoryRefs: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CustomCategoryBackup {
+  id: string;
+  title: string;
+  parentGroupId: string;
+  createdAt: string;
+}
+
+export interface CustomGroupsBackupData {
+  groups: CustomGroupBackup[];
+  categories: CustomCategoryBackup[];
+  builtinGroupRefs?: Record<string, string[]>; // مراجع الفئات المدمجة للمجموعات المدمجة
 }
 
 export interface BackupV2 extends Omit<LegacyBackupV1, 'version' | 'exportedAt'>, PreferencesBackup,
@@ -34,6 +152,8 @@ export interface BackupV2 extends Omit<LegacyBackupV1, 'version' | 'exportedAt'>
   // Optional so v2 backups exported before this field existed still import;
   // restore clears stale pause/banner state when it is absent.
   notificationState?: NotificationStateBackup;
+  // Optional: custom groups and categories (added in round6-groups)
+  customGroups?: CustomGroupsBackupData;
 }
 
 export type ParsedBackup = LegacyBackupV1 | BackupV2;
@@ -47,6 +167,8 @@ const WARDS = ['morning', 'evening', 'sleep'] as const;
 const DATE_PATTERN = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
 const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const ID_PATTERN = /^(?:custom-[A-Za-z0-9-]+|json-.+-\d+)$/;
+const GROUP_ID_PATTERN = /^group-[A-Za-z0-9-]+$/;
+const CATEGORY_ID_PATTERN = /^cat-[A-Za-z0-9-]+$/;
 const ZEKR_FIELDS = ['category', 'zekr', 'description', 'reference', 'search'] as const;
 
 // Bounds: a local backup never legitimately approaches these. They exist so a
@@ -56,6 +178,11 @@ const MAX_RECORDS = 10_000;
 const MAX_CATEGORIES = 1_000;
 const MAX_HISTORY_DAYS = 3_650;
 const MAX_SEARCH_HISTORY = 100;
+const MAX_CUSTOM_GROUPS = 100;
+const MAX_CUSTOM_CATEGORIES = 500;
+const MAX_REFS_PER_GROUP = 200;
+const MAX_BUILTIN_REFS_PER_GROUP = 200;
+const MAX_TITLE_LENGTH = 100;
 
 function fail(): never {
   throw new InvalidBackupError();
@@ -107,8 +234,27 @@ function validExportedAt(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 40 && !Number.isNaN(Date.parse(value));
 }
 
+function validISODateTime(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const date = new Date(value);
+  return !Number.isNaN(date.getTime()) && date.toISOString() === value;
+}
+
+function requireISODateTime(value: unknown): string {
+  if (!validISODateTime(value)) fail();
+  return value;
+}
+
 function safeId(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 500 && ID_PATTERN.test(value);
+}
+
+function safeGroupId(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 100 && GROUP_ID_PATTERN.test(value);
+}
+
+function safeCategoryId(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 100 && CATEGORY_ID_PATTERN.test(value);
 }
 
 function safeKey(value: string): boolean {
@@ -121,6 +267,34 @@ function requireCount(value: unknown): number | '' {
     return value as number;
   }
   return fail();
+}
+
+// Normalize title for collision detection (same logic as useCustomGroupsStore)
+function normalizeTitleForBackup(title: string): string {
+  return title
+    .trim()
+    .replace(/[​-‏ـ]/g, '') // إزالة أحرف العرض الصفري (U+200B–U+200F) والتطويل (U+0640)
+    .replace(/[‪-‮⁦-⁩]/g, '') // إزالة محارف الاتجاه الخادعة
+    .replace(/[ؤئ]/g, 'ء')              // توحيد الهمزة المتوسطة/على السطر
+    .replace(/[ً-ٟ]/g, '') // إزالة التشكيل
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+function validateTitleNoControlChars(title: string): void {
+  if (!title || !title.trim()) {
+    fail(); // Empty or whitespace-only title
+  }
+  if (/[\u0000-\u001F‪-‮⁦-⁩]/.test(title)) {
+    fail();
+  }
+  const lower = title.toLowerCase();
+  if (lower === '__proto__' || lower === 'prototype' || lower === 'constructor') {
+    fail();
+  }
 }
 
 /** Rebuild a string-keyed record entry by entry; never retain input objects. */
@@ -372,6 +546,180 @@ function rebuildSearchHistory(value: unknown): string[] {
   return value.map(term => requireString(term, 500));
 }
 
+function rebuildCustomGroups(value: unknown): CustomGroupsBackupData {
+  const record = requireObject(value);
+  // Allow builtinGroupRefs as optional key
+  const allowedKeys = ['groups', 'categories', 'builtinGroupRefs'];
+  const requiredKeys = ['groups', 'categories'];
+  requireKeys(record, allowedKeys, requiredKeys);
+
+  // Rebuild groups array
+  const groups = record.groups;
+  if (!Array.isArray(groups) || groups.length > MAX_CUSTOM_GROUPS) fail();
+
+  const groupIds = new Set<string>();
+  const groupTitlesNormalized = new Set<string>();
+
+  const rebuiltGroups = groups.map((group: unknown, index: number) => {
+    const g = requireObject(group);
+    requireKeys(g, ['id', 'title', 'categoryRefs', 'createdAt', 'updatedAt'],
+      ['id', 'title', 'categoryRefs', 'createdAt', 'updatedAt']);
+
+    const id = requireString(g.id, 100);
+    if (!safeGroupId(id)) fail();
+    if (groupIds.has(id)) fail();
+    groupIds.add(id);
+
+    const title = requireString(g.title, MAX_TITLE_LENGTH);
+    validateTitleNoControlChars(title);
+    const normalizedTitle = normalizeTitleForBackup(title);
+    if (groupTitlesNormalized.has(normalizedTitle)) fail();
+    groupTitlesNormalized.add(normalizedTitle);
+
+    const createdAt = requireISODateTime(g.createdAt);
+    const updatedAt = requireISODateTime(g.updatedAt);
+
+    const categoryRefs = g.categoryRefs;
+    if (!Array.isArray(categoryRefs) || categoryRefs.length > MAX_REFS_PER_GROUP) fail();
+    const refSet = new Set<string>();
+    const rebuiltRefs = categoryRefs.map((ref: unknown) => {
+      const refStr = requireString(ref, MAX_TITLE_LENGTH);
+      if (refSet.has(refStr)) fail();
+      refSet.add(refStr);
+      // Validate it's a built-in category name
+      if (!getBuiltinCategoryTitles().has(normalizeTitleForBackup(refStr))) fail();
+      return refStr;
+    });
+
+    return {
+      id,
+      title,
+      categoryRefs: rebuiltRefs,
+      createdAt,
+      updatedAt,
+    };
+  });
+
+  // Rebuild categories array
+  const categories = record.categories;
+  if (!Array.isArray(categories) || categories.length > MAX_CUSTOM_CATEGORIES) fail();
+
+  const categoryIds = new Set<string>();
+  const categoryTitlesNormalized = new Set<string>();
+
+  // Also check against group titles for uniqueness
+  for (const normTitle of groupTitlesNormalized) {
+    categoryTitlesNormalized.add(normTitle);
+  }
+
+  // Check against built-in category titles for uniqueness (normalized)
+  for (const builtinTitle of getBuiltinCategoryTitles()) {
+    categoryTitlesNormalized.add(builtinTitle);
+  }
+
+  const rebuiltCategories = categories.map((cat: unknown) => {
+    const c = requireObject(cat);
+    requireKeys(c, ['id', 'title', 'parentGroupId', 'createdAt'],
+      ['id', 'title', 'parentGroupId', 'createdAt']);
+
+    const id = requireString(c.id, 100);
+    if (!safeCategoryId(id)) fail();
+    if (categoryIds.has(id)) fail();
+    if (groupIds.has(id)) fail(); // IDs must not overlap between groups and categories
+    categoryIds.add(id);
+
+    const title = requireString(c.title, MAX_TITLE_LENGTH);
+    validateTitleNoControlChars(title);
+    const normalizedTitle = normalizeTitleForBackup(title);
+    if (categoryTitlesNormalized.has(normalizedTitle)) fail();
+    categoryTitlesNormalized.add(normalizedTitle);
+
+    const parentGroupId = requireString(c.parentGroupId, 100);
+    // Parent can be a built-in group ID or a custom group ID
+    // We validate format but not existence (runtime will handle)
+    if (typeof parentGroupId !== 'string') fail();
+    const parentStr = parentGroupId;
+    const isBuiltin = getBuiltinGroupIds().has(parentStr);
+    const isCustomGroup = safeGroupId(parentStr);
+    const isGroupPrefix = parentStr.startsWith('group-');
+    if (!isBuiltin && !isCustomGroup && !isGroupPrefix) fail();
+    if (parentGroupId === id) fail(); // Can't be parent of itself
+
+    const createdAt = requireISODateTime(c.createdAt);
+
+    return {
+      id,
+      title,
+      parentGroupId,
+      createdAt,
+    };
+  });
+
+  // Cross-validation: every category's parentGroupId must exist in either
+  // built-in groups or custom groups
+  const allGroupIds = new Set<string>([...getBuiltinGroupIds(), ...groupIds]);
+  for (const cat of rebuiltCategories) {
+    const parent = cat.parentGroupId;
+    // Only built-in group IDs or custom group IDs that exist in this backup are valid
+    if (!allGroupIds.has(parent)) {
+      fail(); // Parent group doesn't exist
+    }
+  }
+
+  // Cross-validation: every group's categoryRefs must be valid built-in category names
+  // We validate against the built-in category titles list
+
+  // Rebuild builtinGroupRefs (optional)
+  let rebuiltBuiltinGroupRefs: Record<string, string[]> = {};
+  if (record.builtinGroupRefs !== undefined) {
+    const builtinGroupRefs = record.builtinGroupRefs;
+    if (!plainObject(builtinGroupRefs)) fail();
+    const builtinGroupIds = getBuiltinGroupIds();
+    const builtinCategoryTitles = getBuiltinCategoryTitles();
+
+    for (const [groupId, refs] of Object.entries(builtinGroupRefs)) {
+      // Validate group ID is a valid built-in group
+      if (!builtinGroupIds.has(groupId)) fail();
+
+      if (!Array.isArray(refs) || refs.length > MAX_BUILTIN_REFS_PER_GROUP) fail();
+      const refSet = new Set<string>();
+      const rebuiltRefs = refs.map((ref: unknown) => {
+        const refStr = requireString(ref, MAX_TITLE_LENGTH);
+        if (refSet.has(refStr)) fail();
+        refSet.add(refStr);
+        // Validate it's a built-in category name
+        if (!builtinCategoryTitles.has(normalizeTitleForBackup(refStr))) fail();
+        return refStr;
+      });
+
+      // Additional validation: prevent refs that duplicate built-in categories in the same group
+      let ATHKAR_GROUPS: any;
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const mod = require('@/constants/groups');
+        ATHKAR_GROUPS = mod.ATHKAR_GROUPS;
+      } catch {
+        if (globalThis.ATHKAR_GROUPS_MOCK) {
+          ATHKAR_GROUPS = globalThis.ATHKAR_GROUPS_MOCK;
+        }
+      }
+      const builtinGroup = ATHKAR_GROUPS?.find((g: { id: string; categories: readonly string[] }) => g.id === groupId);
+      if (builtinGroup) {
+        for (const ref of rebuiltRefs) {
+          if (builtinGroup.categories.some((c: string) => c === ref)) {
+            fail(); // Ref duplicates a built-in category in the same group
+          }
+        }
+      }
+
+      rebuiltBuiltinGroupRefs[groupId] = rebuiltRefs;
+    }
+  }
+
+  return { groups: rebuiltGroups, categories: rebuiltCategories, builtinGroupRefs: rebuiltBuiltinGroupRefs };
+}
+
+
 /**
  * Parse and fully validate before any store mutation. V1 accepts the actual old
  * schema (including its permissive `text` alias and `deletedAthkar: false`),
@@ -400,7 +748,7 @@ export function parseBackup(text: string): ParsedBackup {
   requireKeys(
     record,
     ['version', 'exportedAt', 'customAthkar', 'editedAthkar', 'deletedAthkar', 'favorites',
-      'localFontOverrides', 'customOrders', 'settings', 'progress', 'searchHistory', 'notificationState'],
+      'localFontOverrides', 'customOrders', 'settings', 'progress', 'searchHistory', 'notificationState', 'customGroups'],
     ['version', 'exportedAt', 'customAthkar', 'editedAthkar', 'deletedAthkar', 'favorites',
       'localFontOverrides', 'customOrders', 'settings', 'progress', 'searchHistory'],
   );
@@ -419,6 +767,9 @@ export function parseBackup(text: string): ParsedBackup {
     searchHistory: rebuildSearchHistory(record.searchHistory),
     ...(record.notificationState !== undefined
       ? { notificationState: rebuildNotificationState(record.notificationState) }
+      : {}),
+    ...(record.customGroups !== undefined
+      ? { customGroups: rebuildCustomGroups(record.customGroups) }
       : {}),
   };
 }

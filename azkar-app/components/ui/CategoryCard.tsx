@@ -17,10 +17,19 @@ import { usePreferenceStore } from '@/store/usePreferenceStore';
 interface CategoryCardProps {
   category: string;
   groupColor: string;
+  isCustom?: boolean;
+  onManage?: () => void;
+  onPress?: () => void;
 }
 
 export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
-  ({ category, groupColor }) => {
+  ({
+    category,
+    groupColor,
+    isCustom = false,
+    onManage,
+    onPress,
+  }) => {
     const { colors, glassStyles, createStyles } = useAppTheme();
     const styles = createStyles(createScreenStyles);
     const router = useRouter();
@@ -80,6 +89,10 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
     }, [category, router, incrementVisit]);
 
     const handlePress = useCallback(() => {
+      if (onPress) {
+        onPress();
+        return;
+      }
       checkAndResetIfNewDay();
       const today = getTodayDateString();
       // إذا فيه تقدم جزئي اليوم — اعرض Modal قبل الدخول
@@ -88,7 +101,12 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
       } else {
         navigateToCategory();
       }
-    }, [checkAndResetIfNewDay, lastResetDate, hasIncompleteSession, navigateToCategory]);
+    }, [checkAndResetIfNewDay, lastResetDate, hasIncompleteSession, navigateToCategory, onPress]);
+
+    const handleManagePress = useCallback((e: React.BaseSyntheticEvent) => {
+      e.stopPropagation();
+      onManage?.();
+    }, [onManage]);
 
     const handleResume = useCallback(() => {
       setResumeModalVisible(false);
@@ -103,58 +121,80 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
 
     return (
       <>
-        <Animated.View style={[styles.cardContainer, animatedStyle]}>
-          <Pressable
-            onPress={handlePress}
-            onPressIn={handlePressIn}
-            onPressOut={handlePressOut}
-            style={({ pressed }) => [
-              styles.card,
-              glassStyles.glassPanel,
-              pressed && { opacity: 0.85 },
-              isCompleted && styles.cardCompleted,
-              // E27: groupColor is the group's accent color (approved in groups.ts)
-              { borderStartWidth: 3, borderStartColor: groupColor },
-            ]}
-            accessible={true}
-            accessibilityLabel={`${category}، ${pluralize(athkarCount, {
-              one: 'ذكر',
-              two: 'ذكران',
-              few: 'أذكار',
-              many: 'ذكرًا',
-            })}${isCompleted ? '، مكتمل' : hasIncompleteSession ? '، جلسة غير مكتملة' : ''}`}
-            accessibilityRole="button"
-          >
-            <View style={styles.textContainer}>
-              <Text style={styles.title}>
-                {category}
-              </Text>
-              <View style={styles.subtitleRow}>
-                <Text style={styles.subtitle}>
-                  {pluralize(athkarCount, {
-                    one: 'ذكر',
-                    two: 'ذكران',
-                    few: 'أذكار',
-                    many: 'ذكرًا',
-                  })}
-                </Text>
-                {visits > 0 && (
-                  <Text style={[styles.subtitle, { fontSize: typography.sizes.xs }]}>
-                    • عدد الزيارات: {visits}
+        <View style={styles.cardWrapper}>
+          <Animated.View style={[styles.cardContainer, animatedStyle]}>
+            <Pressable
+              onPress={handlePress}
+              onPressIn={handlePressIn}
+              onPressOut={handlePressOut}
+              style={({ pressed }) => [
+                styles.card,
+                glassStyles.glassPanel,
+                pressed && { opacity: 0.85 },
+                isCompleted && styles.cardCompleted,
+                // E27: groupColor is the group's accent color (approved in groups.ts)
+                { borderStartWidth: 3, borderStartColor: groupColor },
+              ]}
+              accessible={true}
+              accessibilityLabel={`${category}${isCustom ? '، مخصصة' : ''}، ${pluralize(athkarCount, {
+                one: 'ذكر',
+                two: 'ذكران',
+                few: 'أذكار',
+                many: 'ذكرًا',
+              })}${isCompleted ? '، مكتمل' : hasIncompleteSession ? '، جلسة غير مكتملة' : ''}`}
+              accessibilityRole="button"
+            >
+              <View style={styles.textContainer}>
+                <View style={styles.titleRow}>
+                  <Text style={styles.title} numberOfLines={1}>
+                    {category}
                   </Text>
+                  {isCustom && (
+                    <View style={styles.customBadge}>
+                      <Text style={styles.customBadgeText}>مخصصة</Text>
+                    </View>
+                  )}
+                </View>
+                <View style={styles.subtitleRow}>
+                  <Text style={styles.subtitle}>
+                    {pluralize(athkarCount, {
+                      one: 'ذكر',
+                      two: 'ذكران',
+                      few: 'أذكار',
+                      many: 'ذكرًا',
+                    })}
+                  </Text>
+                  {visits > 0 && (
+                    <Text style={[styles.subtitle, { fontSize: typography.sizes.xs }]}>
+                      • عدد الزيارات: {visits}
+                    </Text>
+                  )}
+                </View>
+              </View>
+
+              <View style={styles.rightSection}>
+                {onManage ? null : (
+                  <Ionicons accessible={false}
+                    name="chevron-back-outline"
+                    size={20}
+                    color={colors.textSecondary}
+                  />
                 )}
               </View>
-            </View>
-
-            <View style={styles.leftSection}>
-              <Ionicons accessible={false}
-                name="chevron-back-outline"
-                size={20}
-                color={colors.textSecondary}
-              />
-            </View>
-          </Pressable>
-        </Animated.View>
+            </Pressable>
+          </Animated.View>
+          {onManage && (
+            <Pressable
+              onPress={handleManagePress}
+              style={styles.manageButton}
+              accessibilityLabel={`إدارة الفئة ${category}`}
+              accessibilityRole="button"
+              // No hitSlop needed - button is now 48x48
+            >
+              <Ionicons accessible={false} name="create-outline" size={20} color={colors.textSecondary} />
+            </Pressable>
+          )}
+        </View>
 
         {/* ─── Resume Session Modal — يظهر قبل الدخول، بدون click-through ─── */}
         <Modal
@@ -208,6 +248,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     alignItems: 'center',
     padding: spacing.md,
     overflow: 'hidden',
+    position: 'relative',
   },
   cardCompleted: {
     borderStartWidth: 3,
@@ -218,12 +259,29 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     flexShrink: 1,
     marginEnd: spacing.md,
   },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    flexWrap: 'wrap',
+    marginBottom: spacing.xs,
+  },
   title: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
     color: colors.textPrimary,
     textAlign: 'auto',
-    marginBottom: spacing.xs,
+  },
+  customBadge: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.full,
+    backgroundColor: colors.secondarySurface,
+  },
+  customBadgeText: {
+    fontFamily: typography.fonts.uiBold,
+    fontSize: typography.sizes.xs,
+    color: colors.secondary,
   },
   subtitleRow: {
     flexDirection: 'row',
@@ -238,9 +296,26 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     color: colors.textSecondary,
     textAlign: 'auto',
   },
-  leftSection: {
-    justifyContent: 'center',
+  rightSection: {
+    justifyContent: 'flex-end',
     alignItems: 'center',
+    width: 48,
+  },
+  cardWrapper: {
+    position: 'relative',
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  manageButton: {
+    position: 'absolute',
+    right: spacing.sm,
+    width: 48,
+    height: 48,
+    borderRadius: radius.full,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
   },
   // ─── Resume Modal ────────────────────────────────────────────
   modalOverlay: {

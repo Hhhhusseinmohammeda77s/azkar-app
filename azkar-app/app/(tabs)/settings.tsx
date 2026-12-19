@@ -19,6 +19,7 @@ import { useStreakStore } from '@/store/useStreakStore';
 import { requestNotificationPermission, clearNotificationIgnoreState, getHabitSuggestion } from '@/hooks/useNotifications';
 import type { NotificationSettings } from '@/types/athkar';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useCustomGroupsStore } from '@/store/useCustomGroupsStore';
 import { useUpdates } from '@/hooks/useUpdates';
 import UpdateCheckRow from '@/components/ui/UpdateCheckRow';
 import { useToast } from '@/components/ui/Toast';
@@ -417,10 +418,10 @@ const BackupCard = () => {
     <View style={[glassStyles.glassPanel, styles.backupCard]}>
       <Text style={styles.windowLabel}>نسخة احتياطية</Text>
       <Text style={styles.backupScope}>
-        تشمل النسخة: أذكارك المضافة والمعدلة والمحذوفة، المفضلة والترتيب المخصص، حجم الخط العام والمخصص لكل ذكر، المظهر، إظهار اختصار أذكار بعد السلام، نوافذ اللحظات والوضع الليلي، أوقات التذكيرات وتفعيلها ونوعها وحالة إيقافها المؤقت، تقدم اليوم، السلاسل وسجل الإكمال والإحصائيات، وسجل البحث.
+        تشمل النسخة: أذكارك المضافة والمعدلة والمحذوفة، المفضلة والترتيب المخصص، حجم الخط العام والمخصص لكل ذكر، المظهر، إظهار اختصار أذكار بعد السلام، نوافذ اللحظات والوضع الليلي، أوقات التذكيرات وتفعيلها ونوعها وحالة إيقافها المؤقت، تقدم اليوم، السلاسل وسجل الإكمال والإحصائيات، وسجل البحث، والمجموعات والفئات المخصصة.
       </Text>
       <Text style={styles.backupScope}>
-        لا تشمل الحساب أو كلمة المرور أو رموز الدخول أو صلاحية الإشعارات. الاستيراد من الإصدار 2 يستبدل البيانات المشمولة؛ الإصدار 1 يدمج أذكارك المضافة والمعدلة والمفضلة مع الحالية ولا يمس الإعدادات أو التقدم. تُصدَّر النسخة ملفاً باسم azkar-backup-YYYY-MM-DD.json تشاركه أو تحفظه حيث تشاء، وللاستيراد الصق محتوى الملف في الخانة أسفل.
+        لا تشمل الحساب أو كلمة المرور أو رموز الدخول أو صلاحية الإشعارات. الاستيراد من الإصدار 2 يستبدل البيانات المشمولة؛ الإصدار 1 يدمج أذكارك المضافة والمعدلة والمفضلة مع الحالية ولا يمس الإعدادات أو التقدم. استيراد نسخة قديمة لا تحتوي على حقل المجموعات المخصصة سيؤدي لمسح المجموعات والفئات المخصصة الحالية. تُصدَّر النسخة ملفاً باسم azkar-backup-YYYY-MM-DD.json تشاركه أو تحفظه حيث تشاء، وللاستيراد الصق محتوى الملف في الخانة أسفل.
       </Text>
       <ChoicePill label={busy === 'export' ? 'جارٍ تجهيز النسخة…' : 'تصدير نسخة احتياطية'} disabled={busy !== null} onPress={exportBackup} />
       <TextInput multiline style={styles.importInput} accessibilityLabel="نص النسخة الاحتياطية للاستيراد" value={paste} editable={busy === null} onChangeText={text => { setPaste(text); setStatus(null); }}
@@ -503,6 +504,7 @@ const SettingsScreen = () => {
       usePreferenceStore.getState().clearStore();
       useTasbeehStore.getState().clearStore();
       useStreakStore.getState().clearStore();
+      useCustomGroupsStore.getState().clearStore();
       // BH2-08: residues the store clearStore() calls leave behind — a ward
       // paused by the ignore gradient would keep suppressing the fresh
       // default reminders, and the old search history / banner dismissal /

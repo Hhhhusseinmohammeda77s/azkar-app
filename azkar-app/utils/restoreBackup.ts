@@ -5,6 +5,7 @@ import { usePreferenceStore } from '@/store/usePreferenceStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { useStreakStore } from '@/store/useStreakStore';
+import { useCustomGroupsStore } from '@/store/useCustomGroupsStore';
 import { getMomentWindows, getNightModeOverride, setMomentWindows, setNightModeOverride } from '@/utils/moments';
 import { loadSearchHistory, saveSearchHistory } from '@/utils/searchHistoryStorage';
 import { clearNotificationState, readNotificationState, writeNotificationState } from '@/utils/notificationState';
@@ -21,6 +22,7 @@ export function createBackup(): BackupV2 {
     currentStreak, longestStreak, lastCompletedDate, firstUseDate, completionHistory,
     graceUsedDates, repairedYesterdayDates, totalAthkarCount,
   } = useStreakStore.getState();
+  const { groups, categories, builtinGroupRefs } = useCustomGroupsStore.getState();
 
   return makeBackup({
     customAthkar, editedAthkar, deletedAthkar, localFontOverrides, favorites, customOrders,
@@ -37,6 +39,22 @@ export function createBackup(): BackupV2 {
     },
     searchHistory: loadSearchHistory(),
     notificationState: readNotificationState(),
+    customGroups: {
+      groups: groups.map(g => ({
+        id: g.id,
+        title: g.title,
+        categoryRefs: g.categoryRefs,
+        createdAt: g.createdAt,
+        updatedAt: g.updatedAt,
+      })),
+      categories: categories.map(c => ({
+        id: c.id,
+        title: c.title,
+        parentGroupId: c.parentGroupId,
+        createdAt: c.createdAt,
+      })),
+      builtinGroupRefs,
+    },
   });
 }
 
@@ -65,6 +83,7 @@ function applyV1(data: Extract<ParsedBackup, { version: 1 }>, before: BackupV2):
     favorites: Array.from(new Set([...before.favorites, ...data.favorites])),
     customOrders: before.customOrders,
   });
+  // v1 doesn't have customGroups - keep existing
 }
 
 function applyV2(data: BackupV2): void {
@@ -93,6 +112,18 @@ function applyV2(data: BackupV2): void {
   if (data.notificationState) writeNotificationState(data.notificationState);
   else clearNotificationState();
   saveSearchHistory(data.searchHistory);
+
+  // Custom groups (optional field - absence means clear)
+  if (data.customGroups !== undefined) {
+    useCustomGroupsStore.getState().restoreFromBackup({
+      groups: data.customGroups.groups,
+      categories: data.customGroups.categories,
+      builtinGroupRefs: data.customGroups.builtinGroupRefs ?? {},
+    });
+  } else {
+    // Absence of customGroups field = clear existing custom groups and builtin group refs
+    useCustomGroupsStore.getState().restoreFromBackup({ groups: [], categories: [], builtinGroupRefs: {} });
+  }
 }
 
 /**

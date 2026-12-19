@@ -8,6 +8,7 @@ import { useStreakStore } from './useStreakStore';
 import { useTasbeehStore } from './useTasbeehStore';
 import { useCustomZekrStore } from './useCustomZekrStore';
 import { usePreferenceStore } from './usePreferenceStore';
+import { useCustomGroupsStore } from './useCustomGroupsStore';
 import { setLocalDataOwner } from '@/utils/localOwnerStorage';
 import type { User, Session, AuthError } from '@supabase/supabase-js';
 
@@ -59,6 +60,7 @@ const activateLocalOwner = (userId: string | null) => {
   useCustomZekrStore.getState().hydrateForOwner();
   useTasbeehStore.getState().hydrateForOwner();
   useStreakStore.getState().hydrateForOwner();
+  useCustomGroupsStore.getState().hydrateForOwner();
 };
 
 const isCurrentSync = (userId: string, generation: number) =>
