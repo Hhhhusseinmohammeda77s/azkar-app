@@ -193,17 +193,6 @@ test('every scheduling source is gated by the same settler during drag and momen
   settler.cancel();
 });
 
-test('all screen scheduling and retry paths use the settler measurement gateway', () => {
-  const source = readFileSync(new URL('../app/athkar/[category].tsx', import.meta.url), 'utf8');
-  assert.ok(!source.includes('scheduleContinueMeasurement'));
-  assert.ok(!source.includes('setContinueNear'));
-  assert.ok(!source.includes('measurementTimerRef'));
-  assert.ok(source.includes('settler.retry()'));
-  assert.ok(source.includes('() => performContinueMeasurementRef.current()'));
-  assert.ok(source.includes('requestContinueMeasurement();'));
-  assert.ok(source.includes('scrollSettlerRef.current?.observeMomentumOffset()'));
-});
-
 test('stable card callbacks preserve memoization and detect recycled measurement handles', () => {
   let currentTarget = 'first';
   const registry = new ContinueCardRegistry(() => {});

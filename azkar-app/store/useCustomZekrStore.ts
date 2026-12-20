@@ -8,6 +8,7 @@ import { useTasbeehStore } from './useTasbeehStore';
 import { usePreferenceStore } from './usePreferenceStore';
 
 import { loadOwnedValue, saveOwnedValue, removeOwnedValue } from '@/utils/localOwnerStorage';
+import { localDayString } from '@/utils/readerMode';
 
 // ─── MMKV Instance ────────────────────────────────────────────
 const storage = createMMKV({ id: 'custom-zekr-storage' });
@@ -29,7 +30,7 @@ export interface CustomZekrState {
 
   // Wave 3 (Toast undo): آخر ذكر محذوف مع عدّ اليوم — في الذاكرة فقط،
   // لأن نافذة التراجع 5 ثوانٍ. FINDING-05: تلتقط أيضًا المفضلة وموضع الترتيب.
-  lastDeleted: { id: string; zekr: Zekr | null; progress: number; wasCompleted: boolean; wasFavorite: boolean; favoriteIndex: number; fontSize: number | undefined; orderCategory: string | null; orderIndex: number } | null;
+  lastDeleted: { id: string; zekr: Zekr | null; progress: number; wasCompleted: boolean; wasFavorite: boolean; favoriteIndex: number; fontSize: number | undefined; orderCategory: string | null; orderIndex: number; day: string } | null;
 
   // Actions
   addCustomZekr: (category: string, zekr: Omit<Zekr, 'category'>) => void;
@@ -118,11 +119,13 @@ export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
       if (idx !== -1) { orderCategory = category; orderIndex = idx; break; }
     }
     removeReferencesForIds([id]);
+    // يوم جديد قبل الالتقاط: عدّ أمس لا يُلقط منسوباً لليوم.
+    useTasbeehStore.getState().checkAndResetIfNewDay();
     // Wave 3 (undo): التقط السجل وعدّ اليوم قبل الحذف، ليعيدهما التراجع.
     const progress = useTasbeehStore.getState().getProgress(id);
     const wasCompleted = useTasbeehStore.getState().isCompleted(id);
     const zekr = id.startsWith('custom-') ? get().customAthkar[id] ?? null : null;
-    const lastDeleted = { id, zekr, progress, wasCompleted, wasFavorite, favoriteIndex, fontSize, orderCategory, orderIndex };
+    const lastDeleted = { id, zekr, progress, wasCompleted, wasFavorite, favoriteIndex, fontSize, orderCategory, orderIndex, day: localDayString(new Date()) };
     removeProgressForIds([id]);
 
     if (id.startsWith('custom-')) {
@@ -157,7 +160,8 @@ export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
         save('deletedAthkar', updated);
         set({ deletedAthkar: updated, localFontOverrides, lastDeleted: null });
       }
-      useTasbeehStore.getState().restoreProgress(id, snapshot.progress, snapshot.wasCompleted);
+      // السجل يعود دائماً؛ تقدّم يوم سابق لا يعود منسوباً لليوم.
+      useTasbeehStore.getState().restoreProgress(id, snapshot.progress, snapshot.wasCompleted, snapshot.day);
       // FINDING-05: أعد المفضلة وموضع الترتيب أيضًا.
       usePreferenceStore.getState().restoreReferences(id, snapshot.wasFavorite, snapshot.orderCategory, snapshot.orderIndex, snapshot.favoriteIndex);
       return;
@@ -241,6 +245,7 @@ export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
       editedAthkar,
       deletedAthkar,
       localFontOverrides,
+      lastDeleted: null,
     });
   },
 
@@ -265,11 +270,13 @@ export const useCustomZekrStore = create<CustomZekrState>((set, get) => ({
       editedAthkar: {},
       deletedAthkar: {},
       localFontOverrides: {},
+      lastDeleted: null,
     });
   },
 
   hydrateForOwner: () => {
     set({
+      lastDeleted: null,
       customAthkar: load('customAthkar', {}),
       editedAthkar: load('editedAthkar', {}),
       deletedAthkar: load('deletedAthkar', {}),

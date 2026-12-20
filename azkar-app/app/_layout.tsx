@@ -239,7 +239,7 @@ const RootLayout = () => {
           <Stack.Screen
             name="athkar/[category]"
             options={{
-              title: '',
+              headerShown: false,
             }}
           />
           <Stack.Screen

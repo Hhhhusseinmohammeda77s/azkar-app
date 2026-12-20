@@ -7,6 +7,8 @@ import { getTodayDateString } from '@/utils/athkarHelpers';
 import { useCustomZekrStore } from './useCustomZekrStore';
 import { useStreakStore } from './useStreakStore';
 import { loadOwnedValue, loadOwnedString, saveOwnedValue, saveOwnedString, removeOwnedValue } from '@/utils/localOwnerStorage';
+import { applyDecrement, applyIncrement, shouldRestoreDeletedProgress, type CountTransition } from '@/utils/readerMode';
+import { useReaderStore } from './useReaderStore';
 
 // ─── MMKV Instance (v4 API) ───────────────────────────────────
 
@@ -37,7 +39,9 @@ interface TasbeehState {
   completedToday: string[];
   categoryVisits: Record<string, number>;
   lastEntryTimestamp: Record<string, number>;
-  incrementCount: (id: string, targetCount: number) => void;
+  // نتيجة القبول الفعلية: الاهتزاز/الإعلان/إيصال التراجع تُبنى عليها لا على لقطة رسم.
+  incrementCount: (id: string, targetCount: number) => CountTransition;
+  decrementCount: (id: string, targetCount: number) => CountTransition;
   incrementVisit: (category: string) => void;
   resetDaily: () => void;
   resetCategoryProgress: (category: string) => void;
@@ -48,7 +52,7 @@ interface TasbeehState {
   hydrateForOwner: () => void;
   removeProgressForIds: (ids: string[]) => void;
   // Wave 3 (Toast undo): put back a zekr's saved today-count after a delete+undo.
-  restoreProgress: (id: string, count: number, wasCompleted: boolean) => void;
+  restoreProgress: (id: string, count: number, wasCompleted: boolean, snapshotDay?: string) => void;
   reconcileTargetCount: (id: string, targetCount: number) => void;
   restoreFromBackup: (data: TasbeehBackup) => void;
 }
@@ -85,9 +89,10 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
       get().checkAndResetIfNewDay();
       const { dailyProgress, completedToday } = get();
       const currentCount = dailyProgress[id] ?? 0;
-      if (currentCount >= targetCount) return;
+      const transition = applyIncrement(currentCount, targetCount);
+      if (!transition.accepted) return transition;
 
-      const newCount = currentCount + 1;
+      const newCount = transition.countAfter;
       const updatedProgress = { ...dailyProgress, [id]: newCount };
 
       const updatedCompleted = newCount >= targetCount && !completedToday.includes(id)
@@ -102,6 +107,28 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
         dailyProgress: updatedProgress,
         completedToday: updatedCompleted,
       });
+      return transition;
+    },
+
+    decrementCount: (id: string, targetCount: number) => {
+      // تراجع عن عدّة واحدة (زر التراجع المرئي في القارئ).
+      get().checkAndResetIfNewDay();
+      const { dailyProgress, completedToday } = get();
+      const currentCount = dailyProgress[id] ?? 0;
+      const transition = applyDecrement(currentCount, targetCount);
+      if (!transition.accepted) return transition;
+      const newCount = transition.countAfter;
+      const updatedProgress = { ...dailyProgress };
+      if (newCount > 0) updatedProgress[id] = newCount;
+      else delete updatedProgress[id];
+      const updatedCompleted = newCount >= targetCount
+        ? completedToday
+        : completedToday.filter((completedId) => completedId !== id);
+      useStreakStore.getState().addToTotalCount(-1);
+      saveOwnedValue(storage, 'dailyProgress', updatedProgress);
+      saveOwnedValue(storage, 'completedToday', updatedCompleted);
+      set({ dailyProgress: updatedProgress, completedToday: updatedCompleted });
+      return transition;
     },
 
     incrementVisit: (category: string) => {
@@ -116,6 +143,7 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
     },
 
     resetDaily: () => {
+      useReaderStore.getState().clearLastCounted();
       const today = getTodayDateString();
       saveOwnedValue(storage, 'dailyProgress', {});
       saveOwnedValue(storage, 'completedToday', []);
@@ -124,6 +152,8 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
     },
 
     resetCategoryProgress: (category: string) => {
+      // إيصال عدّة من الفئة المصفَّرة يموت مع تصفيرها، لا زر تراجع ميت.
+      useReaderStore.getState().clearLastCounted({ category });
       get().checkAndResetIfNewDay();
       const { dailyProgress, completedToday } = get();
       
@@ -182,6 +212,7 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
     },
 
     clearStore: () => {
+      useReaderStore.getState().clearLastCounted();
       ['dailyProgress', 'completedToday', 'lastResetDate', 'categoryVisits', 'lastEntryTimestamp']
         .forEach((key) => removeOwnedValue(storage, key));
       set({
@@ -194,6 +225,7 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
     },
 
     removeProgressForIds: (ids) => {
+      ids.forEach((id) => useReaderStore.getState().clearLastCounted({ id }));
       const idsToRemove = new Set(ids);
       const dailyProgress = Object.fromEntries(
         Object.entries(get().dailyProgress).filter(([id]) => !idsToRemove.has(id))
@@ -204,9 +236,11 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
       set({ dailyProgress, completedToday });
     },
 
-    restoreProgress: (id, count, wasCompleted) => {
+    restoreProgress: (id, count, wasCompleted, snapshotDay) => {
       if (count <= 0) return;
       get().checkAndResetIfNewDay();
+      // تقدّم محذوف أمس لا يُنسب لليوم بعد منتصف الليل.
+      if (snapshotDay !== undefined && !shouldRestoreDeletedProgress(snapshotDay, getTodayDateString())) return;
       const dailyProgress = { ...get().dailyProgress, [id]: count };
       const completedToday = wasCompleted && !get().completedToday.includes(id)
         ? [...get().completedToday, id]
@@ -217,6 +251,7 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
     },
 
     reconcileTargetCount: (id, targetCount) => {
+      useReaderStore.getState().clearLastCounted({ id });
       get().checkAndResetIfNewDay();
       const { dailyProgress, completedToday } = get();
       const currentCount = dailyProgress[id] ?? 0;
@@ -235,6 +270,7 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
     },
 
     hydrateForOwner: () => {
+      useReaderStore.getState().clearLastCounted();
       const today = getTodayDateString();
       const savedDate = loadLastResetDate();
       const isCurrentDay = savedDate === today;
@@ -253,6 +289,7 @@ export const useTasbeehStore = create<TasbeehState>((set, get) => {
     },
 
     restoreFromBackup: (data) => {
+      useReaderStore.getState().clearLastCounted();
       saveOwnedValue(storage, 'dailyProgress', data.dailyProgress);
       saveOwnedString(storage, 'lastResetDate', data.lastResetDate);
       saveOwnedValue(storage, 'completedToday', data.completedToday);

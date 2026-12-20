@@ -26,6 +26,7 @@ const mockedStores = {
   '@/store/useTasbeehStore': ['useTasbeehStore', 'progress'],
   '@/store/useStreakStore': ['useStreakStore', 'streak'],
   '@/store/useCustomGroupsStore': ['useCustomGroupsStore', 'customGroups'],
+  '@/store/useReaderStore': ['useReaderStore', 'reader'],
 };
 
 registerHooks({
@@ -56,6 +57,11 @@ registerHooks({
               throw new Error('simulated persistent storage failure');
             }
             Object.assign(state, payload);
+          };
+          state.invalidateAfterRestore = () => {
+            container.calls.push('readerInvalidate');
+            state.anchorByCategory = {};
+            state.lastCounted = null;
           };
           state.rescheduleAllNotifications = async () => {
             container.calls.push('reschedule');
@@ -130,6 +136,7 @@ function seed() {
     progress: { dailyProgress: {}, lastResetDate: '2026-06-18', completedToday: [], categoryVisits: {}, lastEntryTimestamp: {} },
     streak: { ...streak, currentStreak: 0, totalAthkarCount: 0 },
     customGroups: { groups: [], categories: [], builtinGroupRefs: {} },
+    reader: { anchorByCategory: { 'أذكار الصباح': { dhikrId: 'stale' } }, lastCounted: { id: 'stale' } },
     momentWindows, nightModeOverride: null, searchHistory: [], calls: [], failStore: null, failStorePersistent: null, failScheduling: false,
     notificationState: { ignores: { morning: 2 }, pausedUntil: { morning: 9_999_999_999_999 }, lastCountedDate: {}, bannerDismissed: true },
   };
@@ -158,6 +165,9 @@ test('v2 restores settings, progress, stats, moments, and search; reschedules re
   assert.equal(globalThis.__backupTest.nightModeOverride, true);
   assert.deepEqual(globalThis.__backupTest.searchHistory, ['search']);
   assert.ok(globalThis.__backupTest.calls.includes('reschedule'));
+  // مرساة/إيصال ما قبل الاستيراد لا يبقيان بعده
+  assert.deepEqual(globalThis.__backupTest.reader.anchorByCategory, {});
+  assert.equal(globalThis.__backupTest.reader.lastCounted, null);
 });
 
 test('backup and restore preserve a hidden shortcut, and rollback preserves its previous value', async () => {

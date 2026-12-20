@@ -7,6 +7,16 @@ let owner: string | null = authStorage.getString(OWNER_KEY) ?? null;
 
 export const getLocalDataOwner = (): string | null => owner;
 
+// حدّ جلسة المالك: كل تبديل حساب يرفع الجيل، فتُرفض الأفعال المؤجلة
+// (تأكيد حذف/تراجع Toast/تنبيه/كتابة مرساة) الملتقطة في جلسة سابقة
+// عند لحظة تنفيذها، ولو بقيت الشاشة مركّبة عبر التبديل.
+let ownerGeneration = 0;
+export const getOwnerGeneration = (): number => ownerGeneration;
+export const getOwnerSession = (): { owner: string; generation: number } => ({
+  owner: owner ?? 'guest',
+  generation: ownerGeneration,
+});
+
 export const getOwnedStorageKey = (key: string): string =>
   owner ? `owner:${owner}:${key}` : key;
 
@@ -70,12 +80,15 @@ export const removeOwnedValue = (
   key: string
 ): void => {
   storage.remove(getOwnedStorageKey(key));
+  // المفتاح العاري القديم أيضاً، وإلا ورثته القراءة التالية وبعث المحذوف.
+  if (owner) storage.remove(key);
 };
 
 export const setLocalDataOwner = (userId: string | null): boolean => {
   const nextOwner = userId ?? 'guest';
   if (owner === nextOwner) return false;
   owner = nextOwner;
+  ownerGeneration++;
   authStorage.set(OWNER_KEY, nextOwner);
   return true;
 };

@@ -20,6 +20,7 @@ import { requestNotificationPermission, clearNotificationIgnoreState, getHabitSu
 import type { NotificationSettings } from '@/types/athkar';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useCustomGroupsStore } from '@/store/useCustomGroupsStore';
+import { useReaderStore } from '@/store/useReaderStore';
 import { useUpdates } from '@/hooks/useUpdates';
 import UpdateCheckRow from '@/components/ui/UpdateCheckRow';
 import { useToast } from '@/components/ui/Toast';
@@ -505,6 +506,7 @@ const SettingsScreen = () => {
       useTasbeehStore.getState().clearStore();
       useStreakStore.getState().clearStore();
       useCustomGroupsStore.getState().clearStore();
+      useReaderStore.getState().clearStore(); // وضع العرض ومرساة القراءة وإيصال التراجع
       // BH2-08: residues the store clearStore() calls leave behind — a ward
       // paused by the ignore gradient would keep suppressing the fresh
       // default reminders, and the old search history / banner dismissal /

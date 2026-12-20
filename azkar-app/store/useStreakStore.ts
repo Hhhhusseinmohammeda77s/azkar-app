@@ -287,7 +287,7 @@ export const useStreakStore = create<StreakState>((set, get) => {
     },
 
     addToTotalCount: (count) => {
-      update({ totalAthkarCount: get().totalAthkarCount + count });
+      update({ totalAthkarCount: Math.max(0, get().totalAthkarCount + count) });
     },
 
     getTodayCompletion: () =>

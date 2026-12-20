@@ -6,6 +6,7 @@ import { useSettingsStore } from '@/store/useSettingsStore';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { useStreakStore } from '@/store/useStreakStore';
 import { useCustomGroupsStore } from '@/store/useCustomGroupsStore';
+import { useReaderStore } from '@/store/useReaderStore';
 import { getMomentWindows, getNightModeOverride, setMomentWindows, setNightModeOverride } from '@/utils/moments';
 import { loadSearchHistory, saveSearchHistory } from '@/utils/searchHistoryStorage';
 import { clearNotificationState, readNotificationState, writeNotificationState } from '@/utils/notificationState';
@@ -153,6 +154,8 @@ export async function restoreParsedBackup(data: ParsedBackup): Promise<boolean> 
   try {
     if (data.version === 1) applyV1(data, before);
     else applyV2(data);
+    // مرساة/إيصال ما قبل الاستيراد لا يصلحان لبيانات مستوردة.
+    useReaderStore.getState().invalidateAfterRestore();
   } catch (error) {
     let rollbackFailed = false;
     try { applyV2(before); } catch { rollbackFailed = true; }

@@ -15,6 +15,7 @@ import { useAppTheme } from '@/hooks/useAppTheme';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { usePreferenceStore } from '@/store/usePreferenceStore';
+import { useReaderStore } from '@/store/useReaderStore';
 import type { ZekrWithProgress } from '@/types/athkar';
 import { splitVerseMarkerText } from '@/utils/verseMarker';
 
@@ -156,16 +157,21 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
     }, [onManage, zekr.id]);
 
     const handlePress = useCallback(() => {
-      if (zekr.isCompleted) return;
-      incrementCount(zekr.id, targetCount);
-      if (zekr.currentCount + 1 >= targetCount) {
+      // القبول والاهتزاز من نتيجة المخزن لا لقطة رسم؛ وإيصال التراجع يُسجَّل
+      // هنا أيضاً حتى يعمل تراجع القارئ بعد عدّ من المفضلة.
+      const result = incrementCount(zekr.id, targetCount);
+      if (!result.accepted) return;
+      useReaderStore.getState().recordCounted({
+        id: zekr.id, target: targetCount, category: zekr.category, countAfter: result.countAfter,
+      });
+      if (result.becameComplete) {
         void Haptics.notificationAsync(
           Haptics.NotificationFeedbackType.Success
         ).catch(() => {});
       } else {
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       }
-    }, [zekr.id, zekr.currentCount, zekr.isCompleted, targetCount, incrementCount]);
+    }, [zekr.id, zekr.category, targetCount, incrementCount]);
 
     const handleFavoritePress = useCallback((e: import('react-native').GestureResponderEvent) => {
       e.stopPropagation();
