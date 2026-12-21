@@ -9,8 +9,9 @@ import { useAppTheme } from '@/hooks/useAppTheme';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { usePreferenceStore } from '@/store/usePreferenceStore';
 import {
-  MAX_PAGE_SCROLL_RETRIES, VIEW_AREA_COVERAGE_THRESHOLD, isScrollOffsetStable,
-  pageFallbackReadingId, pageReadingCardId,
+  MAX_PAGE_SCROLL_RETRIES, PAGE_LANDING_MAX_ATTEMPTS, PAGE_LANDING_STABLE_READINGS,
+  VIEW_AREA_COVERAGE_THRESHOLD, isScrollOffsetStable,
+  pageFallbackReadingId, pageLandingCorrection, pageReadingCardId, pageScrollOffsetForIndex,
   resolveDeferredScrollIndex, shouldRetryPageScroll, targetOf, toArabicDigits,
   type PageCardGeometry,
 } from '@/utils/readerMode';
@@ -34,11 +35,12 @@ interface CardProps {
   onManage: (id: string) => void;
   onCardLayout: (id: string, top: number, height: number) => void;
   registerFocusRef?: (id: string, node: unknown) => void;
+  registerCardNode: (id: string, node: unknown) => void;
 }
 
 // Selector دقيق: البطاقة تشترك في عدّها هي فقط، فلا تُرسم الشقيقات عند كل عدّة.
 // الأنماط تُبنى مرة في القائمة وتُمرَّر، لا تُعاد إنشاؤها في كل بطاقة/رسم.
-const PageCard = React.memo(({ item, index, category, localFontSize, highlighted, styles, glassPanel, colors, onManage, onCardLayout, registerFocusRef }: CardProps) => {
+const PageCard = React.memo(({ item, index, category, localFontSize, highlighted, styles, glassPanel, colors, onManage, onCardLayout, registerFocusRef, registerCardNode }: CardProps) => {
   const currentCount = useTasbeehStore((s) => s.dailyProgress[item.id] ?? 0);
   const isFavorited = usePreferenceStore((s) => s.favorites.includes(item.id));
   const toggleFavorite = usePreferenceStore((s) => s.toggleFavorite);
@@ -47,6 +49,7 @@ const PageCard = React.memo(({ item, index, category, localFontSize, highlighted
 
   return (
     <View
+      ref={(node) => registerCardNode(item.id, node)}
       style={[styles.card, glassPanel, highlighted && styles.highlighted, isCompleted && styles.completed]}
       onLayout={(e) => onCardLayout(item.id, e.nativeEvent.layout.y, e.nativeEvent.layout.height)}
     >
@@ -126,6 +129,17 @@ export const PageMode = React.memo(({ items, category, activeIndex, activeId, se
   itemsRef.current = items;
   const activeIdRef = useRef(activeId);
   activeIdRef.current = activeId;
+  const highlightedIdRef = useRef(highlightedId);
+  highlightedIdRef.current = highlightedId;
+  // عقد بطاقات مرسومة فعلًا ومنفذ القائمة: قياس الهبوط من الرسم نفسه.
+  const cardNodes = useRef(new Map<string, unknown>());
+  const viewportNode = useRef<View | null>(null);
+  const landing = useRef<{ id: string; generation: number; attempts: number; stable: number; lastOffset: number } | null>(null);
+  const landingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const registerCardNode = useCallback((id: string, node: unknown) => {
+    if (node) cardNodes.current.set(id, node);
+    else cardNodes.current.delete(id);
+  }, []);
 
   const clearTimers = useCallback(() => {
     timers.current.forEach(clearTimeout);
@@ -162,9 +176,135 @@ export const PageMode = React.memo(({ items, category, activeIndex, activeId, se
     if (id) report(id);
   }, [report]);
 
+  // إزاحة دقيقة من ارتفاعات مقاسة: scrollToIndex التقديري كان يهبط
+  // وسط بطاقة ذكر البحث فيختفي رأسها ونجمتها وتظهر نجمة التالية.
+  const exactOffsetFor = useCallback((targetId: string): number | null => {
+    const list = itemsRef.current;
+    const index = list.findIndex((z) => z.id === targetId);
+    if (index < 0) return null;
+    return pageScrollOffsetForIndex(
+      list.map((z) => layouts.current.get(z.id)?.height),
+      index, spacing.md, spacing.md,
+    );
+  }, []);
+  // ركلة قياس عند رسم بطاقة أثناء هبوط بحث: القياس بعد الرسم الفعلي
+  // لا بعد مهلة عمياء، والحلقة نفسها تُعرَّف أسفل وتُستدعى عبر مرجع.
+  const kickLandingRef = useRef<() => void>(() => {});
   const onCardLayout = useCallback((id: string, _top: number, height: number) => {
     layouts.current.set(id, { id, top: 0, height });
+    if (landing.current) kickLandingRef.current();
   }, []);
+
+  // ─── حلقة هبوط بحث: قياس/تصحيح بعد الرسم حتى يستقر رأس البطاقة ───
+  // التصحيح الواحد من ارتفاعات السابقات كان يفشل مرتين: هدف عميق لا
+  // تُرسم وسائطه فلا قياس كامل أبدًا، وارتفاع يتغير بعد أول قياس (خط/
+  // حدّ تمييز) فيقصّ الرأس ونجمته. هنا يُقاس رأس البطاقة المرسومة
+  // فعلًا في النافذة مقابل منفذ القائمة ويُصحَّح الفرق، وتُكرَّر
+  // القراءة حتى ٣ قراءات مستقرة متتالية أو حدّ محاولات، وسحب
+  // المستخدم/طلب جديد يلغيها فورًا فلا تقاتل قيادته.
+  const stopLanding = useCallback(() => {
+    landing.current = null;
+    if (landingTimer.current) clearTimeout(landingTimer.current);
+    landingTimer.current = null;
+  }, []);
+
+  const finishLanding = useCallback((targetId: string) => {
+    stopLanding();
+    settledId.current = targetId;
+    settledOffset.current = scrollOffset.current;
+    userDriving.current = false;
+    report(targetId);
+  }, [report, stopLanding]);
+
+  const scheduleLandingCheck = useCallback((delayMs: number) => {
+    if (landingTimer.current) return;
+    landingTimer.current = setTimeout(() => {
+      landingTimer.current = null;
+      measureLandingRef.current();
+    }, delayMs);
+  }, []);
+  const measureLandingRef = useRef<() => void>(() => {});
+
+  const measureLanding = useCallback(() => {
+    const request = landing.current;
+    if (!request) return;
+    if (generation.current !== request.generation) { stopLanding(); return; }
+    request.attempts++;
+    const card = cardNodes.current.get(request.id) as
+      { measureInWindow?: (cb: (x: number, y: number, w: number, h: number) => void) => void } | undefined;
+    const viewport = viewportNode.current as
+      { measureInWindow?: (cb: (x: number, y: number, w: number, h: number) => void) => void } | null;
+    const retryOrFinish = () => {
+      if (landing.current !== request) return;
+      if (request.attempts >= PAGE_LANDING_MAX_ATTEMPTS) finishLanding(request.id);
+      else scheduleLandingCheck(120);
+    };
+    if (!card?.measureInWindow || !viewport?.measureInWindow) {
+      // الهدف العميق لم يُرسم بعد وقفزة التقدير قصّرت عنه (محاولات
+      // scrollToIndex تنفد قبل رسم الوسائط): تقدّم خطوات باتجاه
+      // الهدف — يُعرف الاتجاه من فهارس البطاقات المرسومة فعلًا —
+      // حتى يدخل نافذة الرسم، ثم يقيس التصحيح رأسه نفسه.
+      if (request.attempts >= PAGE_LANDING_MAX_ATTEMPTS) {
+        // لم نصل: لا ادعاء استقرار ولا تثبيت هدف لم يُرَ.
+        stopLanding();
+        settledId.current = null;
+        reportReadingCard();
+        return;
+      }
+      if (request.attempts > 1) {
+        const list = itemsRef.current;
+        const targetIndex = list.findIndex((z) => z.id === request.id);
+        const renderedIndexes = [...cardNodes.current.keys()]
+          .map((id) => list.findIndex((z) => z.id === id))
+          .filter((i) => i >= 0);
+        const step = Math.max(viewportHeight.current, 600) * 1.25;
+        if (targetIndex >= 0 && renderedIndexes.length > 0) {
+          if (Math.max(...renderedIndexes) < targetIndex) {
+            listRef.current?.scrollToOffset({ offset: scrollOffset.current + step, animated: false });
+          } else if (Math.min(...renderedIndexes) > targetIndex) {
+            listRef.current?.scrollToOffset({
+              offset: Math.max(0, scrollOffset.current - step), animated: false,
+            });
+          }
+        } else if (targetIndex >= 0) {
+          listRef.current?.scrollToIndex({
+            index: targetIndex, viewPosition: 0, viewOffset: spacing.md, animated: false,
+          });
+        }
+      }
+      scheduleLandingCheck(120);
+      return;
+    }
+    const measureViewport = viewport.measureInWindow.bind(viewport);
+    const measureCard = card.measureInWindow.bind(card);
+    measureViewport((_vx, viewportTop) => {
+      if (landing.current !== request) return;
+      measureCard((_cx, cardTop) => {
+        if (landing.current !== request) return;
+        const correction = pageLandingCorrection({
+          cardTop, viewportTop, currentOffset: scrollOffset.current, desiredGap: spacing.md,
+        });
+        if (!correction) { retryOrFinish(); return; }
+        if (correction.settled) {
+          request.stable++;
+          if (request.stable >= PAGE_LANDING_STABLE_READINGS) { finishLanding(request.id); return; }
+          retryOrFinish();
+          return;
+        }
+        request.stable = 0;
+        // نهاية القائمة: الإزاحة لا تزيد أكثر ورأس البطاقة ظاهر أسفل
+        // الفجوة — استقرار مقبول لا حلقة تصحيح بلا أثر.
+        const stuckAtEnd = correction.offset > scrollOffset.current + 2 &&
+          Math.abs(scrollOffset.current - request.lastOffset) <= 2 && request.attempts > 3;
+        request.lastOffset = scrollOffset.current;
+        if (stuckAtEnd && cardTop >= viewportTop) { finishLanding(request.id); return; }
+        listRef.current?.scrollToOffset({ offset: correction.offset, animated: false });
+        retryOrFinish();
+      });
+    });
+  }, [finishLanding, reportReadingCard, scheduleLandingCheck, stopLanding]);
+  measureLandingRef.current = measureLanding;
+  kickLandingRef.current = () => scheduleLandingCheck(30);
 
   // هندسة بطاقات حُذفت لا تبقى، وطلب/استقرار لذكر محذوف يُلغى.
   useEffect(() => {
@@ -173,20 +313,23 @@ export const PageMode = React.memo(({ items, category, activeIndex, activeId, se
       if (!ids.has(id)) layouts.current.delete(id);
     }
     if (pending.current && !ids.has(pending.current.id)) pending.current = null;
+    if (landing.current && !ids.has(landing.current.id)) stopLanding();
     if (settledId.current && !ids.has(settledId.current)) settledId.current = null;
-  }, [items]);
+  }, [items, stopLanding]);
 
   useEffect(() => () => {
     generation.current++;
     pending.current = null;
+    stopLanding();
     clearTimers();
-  }, [clearTimers]);
+  }, [clearTimers, stopLanding]);
 
   // طلب تمرير صريح بالمعرّف: يُحلّ الفهرس لحظة التنفيذ بعد فحص الصلاحية،
   // فحذف/إعادة ترتيب أثناء المهلة لا يمرّر لذكر حلّ في الفهرس القديم.
   useEffect(() => {
     const gen = ++generation.current;
     clearTimers();
+    stopLanding();
     settledId.current = null;
     userDriving.current = false;
     const targetId = activeIdRef.current;
@@ -203,20 +346,36 @@ export const PageMode = React.memo(({ items, category, activeIndex, activeId, se
       return;
     }
     pending.current = { id: targetId, generation: gen, attempts: 0, arrivedOffset: null };
+    // هبوط تمييز بحث فقط: حلقة قياس/تصحيح بعد الرسم حتى يستقر الرأس.
+    if (targetId === highlightedIdRef.current) {
+      landing.current = { id: targetId, generation: gen, attempts: 0, stable: 0, lastOffset: -1 };
+      scheduleLandingCheck(160);
+    }
     const timer = setTimeout(() => {
       if (generation.current !== gen || pending.current?.id !== targetId) return;
       const index = resolveDeferredScrollIndex(itemsRef.current.map((z) => z.id), targetId);
       if (index < 0) { pending.current = null; return; }
-      listRef.current?.scrollToIndex({
-        index,
-        viewPosition: 0.05,
-        animated: scrollAnimated && !reduceMotion,
-      });
+      const exact = exactOffsetFor(targetId);
+      if (exact !== null) {
+        listRef.current?.scrollToOffset({ offset: exact, animated: scrollAnimated && !reduceMotion });
+      } else {
+        listRef.current?.scrollToIndex({
+          index,
+          viewPosition: 0,
+          viewOffset: spacing.md,
+          animated: scrollAnimated && !reduceMotion,
+        });
+      }
     }, 60);
     timers.current.push(timer);
     // شبكة أمان: إن لم يصل إشعار وصول، ارفع الكتم وبلّغ بطاقة القراءة الفعلية.
     const release = setTimeout(() => {
       if (generation.current !== gen || pending.current?.id !== targetId) return;
+      if (landing.current?.id === targetId) {
+        // حلقة الهبوط ما زالت تصحّح: ارفع كتم الانتظار ودعها تثبّت وتبلّغ.
+        pending.current = null;
+        return;
+      }
       const arrived = pending.current.arrivedOffset !== null;
       pending.current = null;
       if (arrived) {
@@ -287,14 +446,16 @@ export const PageMode = React.memo(({ items, category, activeIndex, activeId, se
       onManage={onManage}
       onCardLayout={onCardLayout}
       registerFocusRef={registerFocusRef}
+      registerCardNode={registerCardNode}
     />
     // activeIndex في التبعيات + extraData: إعادة رسم عند تغيّر النشط
     // فلا يبقى مرجع تركيز TalkBack على بطاقة سابقة.
-  ), [category, localFontOverrides, highlightedId, styles, glassStyles, colors, onManage, onCardLayout, registerFocusRef, activeIndex]);
+  ), [category, localFontOverrides, highlightedId, styles, glassStyles, colors, onManage, onCardLayout, registerFocusRef, registerCardNode, activeIndex]);
 
   const keyExtractor = useCallback((item: ReaderItem) => item.id, []);
 
   return (
+    <View ref={viewportNode} style={styles.viewport}>
     <FlatList
       ref={listRef}
       data={items}
@@ -311,7 +472,7 @@ export const PageMode = React.memo(({ items, category, activeIndex, activeId, se
         scrollOffset.current = e.nativeEvent.contentOffset.y;
         // عجلة/لوحة لمس لا تطلق onScrollBeginDrag: ابتعاد واضح عن إزاحة
         // الاستقرار يعني أن المستخدم يقود، فيُرفع الاستقرار وتتبع القراءة.
-        if (!pending.current && settledId.current && !userDriving.current &&
+        if (!pending.current && !landing.current && settledId.current && !userDriving.current &&
           Math.abs(scrollOffset.current - settledOffset.current) > 32) {
           settledId.current = null;
           userDriving.current = true;
@@ -326,6 +487,7 @@ export const PageMode = React.memo(({ items, category, activeIndex, activeId, se
         // وأي حدث فشل متأخر بعدها لا يقاتل سحبه.
         generation.current++;
         pending.current = null;
+        stopLanding();
         settledId.current = null;
         userDriving.current = true;
         clearTimers();
@@ -367,17 +529,21 @@ export const PageMode = React.memo(({ items, category, activeIndex, activeId, se
           if (generation.current !== gen || pending.current?.id !== targetId) return;
           const index = resolveDeferredScrollIndex(itemsRef.current.map((z) => z.id), targetId);
           if (index < 0) { pending.current = null; return; }
-          listRef.current?.scrollToIndex({ index, viewPosition: 0.05, animated: false });
+          const exact = exactOffsetFor(targetId);
+        if (exact !== null) listRef.current?.scrollToOffset({ offset: exact, animated: false });
+        else listRef.current?.scrollToIndex({ index, viewPosition: 0, viewOffset: spacing.md, animated: false });
         }, 80);
         timers.current.push(timer);
       }}
       ListFooterComponent={<Text style={[styles.footer, { color: colors.textSecondary }]}>نهاية الورد</Text>}
     />
+    </View>
   );
 });
 PageMode.displayName = 'PageMode';
 
 const createStylesFn = (colors: Colors) => StyleSheet.create({
+  viewport: { flex: 1 },
   listContent: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.lg },
   card: { marginBottom: spacing.md, paddingHorizontal: spacing.md, paddingBottom: spacing.md },
   highlighted: { borderWidth: 2, borderColor: colors.secondary, backgroundColor: colors.secondarySurfaceStrong },

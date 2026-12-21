@@ -53,7 +53,9 @@ const CustomGroupScreen = () => {
   // All category titles in this group (refs + custom)
   const allCategoryTitles = useMemo(
     () => getAllCategoryTitlesInGroup(groupId),
-    [getAllCategoryTitlesInGroup, groupId]
+    // البيانات نفسها في التبعيات: الدوال ثابتة، وبدونها تبقى الشاشة
+    // «٠ فئة» بعد الإنشاء حتى الخروج والعودة.
+    [getAllCategoryTitlesInGroup, groupId, customGroups, categories]
   );
 
   // Built-in category titles for "Add existing category" search
@@ -71,17 +73,17 @@ const CustomGroupScreen = () => {
       title => !getCategoryRefsInGroup(groupId).includes(title) &&
         !getCustomCategoriesInGroup(groupId).some(c => c.title === title)
     ),
-    [builtinCategoryTitles, groupId, getCategoryRefsInGroup, getCustomCategoriesInGroup]
+    [builtinCategoryTitles, groupId, getCategoryRefsInGroup, getCustomCategoriesInGroup, customGroups, categories]
   );
 
   // Separate refs and custom categories for rendering
   const categoryRefs = useMemo(
     () => getCategoryRefsInGroup(groupId),
-    [getCategoryRefsInGroup, groupId]
+    [getCategoryRefsInGroup, groupId, customGroups]
   );
   const customCategories = useMemo(
     () => getCustomCategoriesInGroup(groupId),
-    [getCustomCategoriesInGroup, groupId]
+    [getCustomCategoriesInGroup, groupId, categories]
   );
 
   // State for modals
@@ -90,6 +92,12 @@ const CustomGroupScreen = () => {
   const [showRenameCategoryModal, setShowRenameCategoryModal] = useState<{ id: string; title: string } | null>(null);
   const [showRenameGroupModal, setShowRenameGroupModal] = useState(false);
   const [renameGroupTitle, setRenameGroupTitle] = useState('');
+  // حقول مضبوطة: زر إنشاء/حفظ يقرأ ما كُتب فعلًا، لا يغلق فقط ولا يمرر القديم.
+  const [createCategoryTitle, setCreateCategoryTitle] = useState('');
+  const [renameCategoryTitle, setRenameCategoryTitle] = useState('');
+  React.useEffect(() => {
+    if (showRenameCategoryModal) setRenameCategoryTitle(showRenameCategoryModal.title);
+  }, [showRenameCategoryModal]);
   const [searchQuery, setSearchQuery] = useState('');
 
   const filteredAvailableCategories = useMemo(
@@ -130,7 +138,7 @@ const CustomGroupScreen = () => {
 
   const handleManageCustomCategory = useCallback((categoryId: string, currentTitle: string) => {
     if (Platform.OS === 'web') {
-      const action = window.prompt('اختر إجراء: 1=إعادة تسمية، 2=حذف', '1');
+      const action = window.prompt('اختر إجراء: ١=إعادة تسمية، ٢=حذف', '1')?.replace(/[١٢]/g, (d) => (d === '١' ? '1' : '2'));
       if (action === '1') {
         setShowRenameCategoryModal({ id: categoryId, title: currentTitle });
       } else if (action === '2') {
@@ -178,7 +186,12 @@ const CustomGroupScreen = () => {
   }, [deleteCustomCategory]);
 
   const handleRenameCategory = useCallback((categoryId: string, newTitle: string) => {
-    if (newTitle.trim() && newTitle.trim() !== showRenameCategoryModal?.title) {
+    if (!newTitle.trim()) return;
+    if (newTitle.trim() === showRenameCategoryModal?.title) {
+      setShowRenameCategoryModal(null); // بلا تغيير: إغلاق صريح لا صمت
+      return;
+    }
+    {
       try {
         renameCustomCategory(categoryId, newTitle.trim());
         setShowRenameCategoryModal(null);
@@ -202,6 +215,7 @@ const CustomGroupScreen = () => {
     if (!title.trim()) return;
     try {
       createCustomCategory(groupId, title.trim());
+      setCreateCategoryTitle('');
       setShowCreateCategoryModal(false);
     } catch (e) {
       Alert.alert('خطأ', e instanceof Error ? e.message : 'تعذر إنشاء الفئة');
@@ -343,7 +357,7 @@ const CustomGroupScreen = () => {
           <Text style={styles.addCategoryButtonText}>إضافة فئة موجودة</Text>
         </Pressable>
         <Pressable
-          onPress={() => setShowCreateCategoryModal(true)}
+          onPress={() => { setCreateCategoryTitle(''); setShowCreateCategoryModal(true); }}
           style={({ pressed }) => [styles.addCategoryButton, styles.addCategoryButtonPrimary, pressed && { opacity: 0.8 }]}
           accessibilityLabel="إنشاء فئة جديدة داخل هذه المجموعة"
           accessibilityRole="button"
@@ -451,7 +465,9 @@ const CustomGroupScreen = () => {
               style={styles.modalInput}
               placeholder="عنوان الفئة (مثال: أذكار الصباح المخصصة)"
               autoFocus
-              onSubmitEditing={(e) => handleCreateCustomCategory(e.nativeEvent.text)}
+              value={createCategoryTitle}
+              onChangeText={setCreateCategoryTitle}
+              onSubmitEditing={() => handleCreateCustomCategory(createCategoryTitle)}
               maxLength={100}
             />
             <View style={styles.modalActions}>
@@ -462,8 +478,12 @@ const CustomGroupScreen = () => {
                 <Text style={styles.modalActionCancelText}>إلغاء</Text>
               </Pressable>
               <Pressable
-                onPress={() => setShowCreateCategoryModal(false)}
-                style={styles.modalActionConfirm}
+                onPress={() => handleCreateCustomCategory(createCategoryTitle)}
+                disabled={!createCategoryTitle.trim()}
+                accessibilityRole="button"
+                accessibilityLabel="إنشاء الفئة"
+                accessibilityState={{ disabled: !createCategoryTitle.trim() }}
+                style={[styles.modalActionConfirm, !createCategoryTitle.trim() && { opacity: 0.45 }]}
               >
                 <Text style={styles.modalActionConfirmText}>إنشاء</Text>
               </Pressable>
@@ -489,9 +509,10 @@ const CustomGroupScreen = () => {
             <TextInput
               style={styles.modalInput}
               placeholder="العنوان الجديد"
-              defaultValue={showRenameCategoryModal.title}
+              value={renameCategoryTitle}
+              onChangeText={setRenameCategoryTitle}
               autoFocus
-              onSubmitEditing={(e) => handleRenameCategory(showRenameCategoryModal.id, e.nativeEvent.text)}
+              onSubmitEditing={() => handleRenameCategory(showRenameCategoryModal.id, renameCategoryTitle)}
               maxLength={100}
             />
             <View style={styles.modalActions}>
@@ -502,8 +523,12 @@ const CustomGroupScreen = () => {
                 <Text style={styles.modalActionCancelText}>إلغاء</Text>
               </Pressable>
               <Pressable
-                onPress={() => handleRenameCategory(showRenameCategoryModal.id, showRenameCategoryModal.title)}
-                style={styles.modalActionConfirm}
+                onPress={() => handleRenameCategory(showRenameCategoryModal.id, renameCategoryTitle)}
+                disabled={!renameCategoryTitle.trim()}
+                accessibilityRole="button"
+                accessibilityLabel="حفظ اسم الفئة"
+                accessibilityState={{ disabled: !renameCategoryTitle.trim() }}
+                style={[styles.modalActionConfirm, !renameCategoryTitle.trim() && { opacity: 0.45 }]}
               >
                 <Text style={styles.modalActionConfirmText}>حفظ</Text>
               </Pressable>
@@ -585,8 +610,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     gap: spacing.sm,
   },
   headerButton: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.full,
@@ -594,6 +619,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   addCategorySection: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
     paddingHorizontal: spacing.lg,
     paddingBottom: spacing.md,
@@ -605,7 +631,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.sm,
     paddingVertical: spacing.md,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.sm,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.primary,
@@ -617,12 +643,14 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     borderColor: colors.primary,
   },
   addCategoryButtonText: {
+    flexShrink: 1,
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
     color: colors.primary,
     textAlign: 'center',
   },
   addCategoryButtonTextPrimary: {
+    flexShrink: 1,
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
     color: colors.onAccent,
@@ -698,12 +726,18 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     marginBottom: spacing.md,
   },
   modalTitle: {
+    flex: 1,
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.lg,
     color: colors.textPrimary,
+    textAlign: 'auto',
+    writingDirection: 'rtl',
   },
   modalClose: {
-    padding: spacing.xs,
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modalSearchInput: {
     height: 48,
@@ -716,6 +750,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     color: colors.textPrimary,
     backgroundColor: colors.background,
     marginBottom: spacing.md,
+    // بلا textAlign/writingDirection: TextInput يفسّر المحاذاة فيزيائيًا
+    // بخلاف Text، وforceRTL يكفي لبدء العربية يمينًا دون قلب اللاتينية.
   },
   modalInput: {
     height: 48,
@@ -728,6 +764,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     color: colors.textPrimary,
     backgroundColor: colors.background,
     marginBottom: spacing.md,
+    // بلا textAlign/writingDirection: TextInput يفسّر المحاذاة فيزيائيًا
+    // بخلاف Text، وforceRTL يكفي لبدء العربية يمينًا دون قلب اللاتينية.
   },
   modalDescription: {
     fontFamily: typography.fonts.ui,
@@ -735,6 +773,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     color: colors.textSecondary,
     marginBottom: spacing.md,
     lineHeight: typography.sizes.sm * typography.lineHeights.ui,
+    textAlign: 'auto',
+    writingDirection: 'rtl',
   },
   modalListContent: {
     maxHeight: 300,
@@ -753,6 +793,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: typography.sizes.base,
     color: colors.textPrimary,
     flex: 1,
+    textAlign: 'auto',
+    writingDirection: 'rtl',
   },
   modalEmpty: {
     paddingVertical: spacing.xl,
@@ -771,6 +813,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     marginTop: spacing.md,
   },
   modalActionCancel: {
+    minHeight: 48,
+    justifyContent: 'center',
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
     borderRadius: radius.md,
@@ -781,6 +825,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     color: colors.textSecondary,
   },
   modalActionConfirm: {
+    minHeight: 48,
+    justifyContent: 'center',
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
     borderRadius: radius.md,

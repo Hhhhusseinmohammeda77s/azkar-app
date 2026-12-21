@@ -6,6 +6,7 @@ import { View, Text, StyleSheet } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
+import { formatArabicNumber } from '@/utils/arabicNumbers';
 
 interface ProgressRingProps {
   progress: number; // 0 to 1
@@ -80,9 +81,9 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
               { color: progressColor },
             ]}
             accessible={true}
-            accessibilityLabel={`${percentage} بالمئة مكتمل`}
+            accessibilityLabel={`${formatArabicNumber(percentage)} بالمئة مكتمل`}
           >
-            {percentage}%
+            ٪{formatArabicNumber(percentage)}
           </Text>
         </View>
       )}
@@ -103,8 +104,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     alignItems: 'center',
   },
   percentageText: {
-    fontFamily: typography.fonts.ui,
-    fontSize: typography.sizes.xs,
+    fontFamily: typography.fonts.uiBold,
+    fontSize: typography.sizes.sm,
     textAlign: 'auto',
   },
 });

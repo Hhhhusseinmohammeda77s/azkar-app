@@ -18,6 +18,7 @@ import { usePreferenceStore } from '@/store/usePreferenceStore';
 import { useReaderStore } from '@/store/useReaderStore';
 import type { ZekrWithProgress } from '@/types/athkar';
 import { splitVerseMarkerText } from '@/utils/verseMarker';
+import { formatCountArabic } from '@/utils/readerMode';
 
 export interface AthkarCardHandle {
   zekrId: string;
@@ -212,7 +213,7 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
         accessible={true}
         // BH2-12: for unknown-count zekr the visual counter shows "—"; the
         // label must not announce "X من 1" for the same zekr.
-        accessibilityLabel={`ذكر: ${cleanSegmentText(zekr.zekr)}. ${typeof zekr.count === 'number' && zekr.count > 0 ? `${zekr.currentCount} من ${targetCount}` : 'العدد غير محدد'}${zekr.isCompleted ? '، مكتمل' : ''}`}
+        accessibilityLabel={`ذكر: ${cleanSegmentText(zekr.zekr)}. ${typeof zekr.count === 'number' && zekr.count > 0 ? formatCountArabic(zekr.currentCount, targetCount, true) : 'العدد غير محدد'}${zekr.isCompleted ? '، مكتمل' : ''}`}
         accessibilityHint={zekr.isCompleted ? undefined : 'انقر للعد، أو انقر مطولًا لإدارة الذكر'}
         accessibilityState={{ checked: zekr.isCompleted }}
         accessibilityRole="button"
@@ -341,7 +342,7 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
           >
             <Ionicons accessible={false}
               name={isFavorited ? 'star' : 'star-outline'}
-              size={18}
+              size={22}
               color={isFavorited ? colors.secondary : colors.textSecondary}
             />
           </Pressable>
@@ -388,9 +389,14 @@ export const AthkarCard: React.FC<AthkarCardProps> = React.memo(
                 <Text
                   style={[styles.counterText, { color: progressColor }]}
                   accessible={false}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.7}
                 >
+                  {/* داخل حلقة ٥٦dp: «العدد غير محدد» (٧٧dp) تلتف وتُقصّ،
+                      فالمرئي «—» والنص الكامل في التسمية الصوتية للبطاقة. */}
                   {typeof zekr.count === 'number' && zekr.count > 0
-                    ? `${zekr.currentCount}/${targetCount}`
+                    ? formatCountArabic(zekr.currentCount, targetCount, true)
                     : '—'}
                 </Text>
               )}
@@ -407,6 +413,8 @@ AthkarCard.displayName = 'AthkarCard';
 const createScreenStyles = (colors: Colors) => StyleSheet.create({
   card: {
     marginBottom: spacing.xl,
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
     overflow: 'hidden',
     position: 'relative',
   },
@@ -507,11 +515,16 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   counterContent: {
     justifyContent: 'center',
     alignItems: 'center',
+    width: '100%',
+    paddingHorizontal: spacing.xs,
   },
   counterText: {
     fontFamily: typography.fonts.uiBold,
-    fontSize: typography.sizes.sm,
+    // «١٠٠ من ١٠٠» أوسع من الحلقة بخط ١٢: خط ١١ + adjustsFontSizeToFit
+    // يصغّره عند الحاجة بدل الالتفاف داخل الحلقة.
+    fontSize: 11,
+    lineHeight: 16,
     textAlign: 'center',
-    writingDirection: 'ltr',
+    writingDirection: 'rtl',
   },
 });

@@ -36,6 +36,7 @@ import {
 import { CategoryCard } from '@/components/ui/CategoryCard';
 import { SearchZekrCard } from '@/components/ui/SearchZekrCard';
 import { pluralize } from '@/utils/pluralize';
+import { formatArabicNumber } from '@/utils/arabicNumbers';
 
 // ─── MMKV Storage for search history ─────────────────────────────
 // BH2-10: owner-scoped like favorites/custom data — account B must not see
@@ -130,7 +131,7 @@ const SearchScreen = () => {
       items.push({
         type: 'header',
         key: 'header-categories',
-        title: `الفئات (${categoryResults.length})`,
+        title: `الفئات: ${formatArabicNumber(categoryResults.length)}`,
       });
       for (const category of categoryResults) {
         items.push({ type: 'category', key: `cat-${category}`, category });
@@ -140,11 +141,11 @@ const SearchScreen = () => {
       items.push({
         type: 'header',
         key: 'header-zekr',
-        title: `الأذكار (${zekrResults.length}${
+        title: `الأذكار: ${formatArabicNumber(zekrResults.length)}${
           zekrResults.length >= ZEKR_RESULT_LIMIT
-            ? ` — عرض أول ${ZEKR_RESULT_LIMIT} نتيجة`
+            ? ` — عرض أول ${formatArabicNumber(ZEKR_RESULT_LIMIT)} نتيجة`
             : ''
-        })`,
+        }`,
       });
       for (const result of zekrResults) {
         items.push({ type: 'zekr', key: `zekr-${result.id}`, result });
@@ -377,7 +378,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: spacing.sm,
     paddingVertical: spacing.sm,
     marginHorizontal: spacing.lg,
     marginTop: spacing.md,
@@ -386,6 +387,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     gap: spacing.sm,
   },
   clearQueryButton: {
+    flexShrink: 0,
     width: 48,
     height: 48,
     alignItems: 'center',
@@ -393,6 +395,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   searchInput: {
     flex: 1,
+    minWidth: 0,
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.base,
     lineHeight: typography.sizes.base * typography.lineHeights.ui,
@@ -443,7 +446,6 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     borderRadius: radius.md,
     backgroundColor: colors.surfaceHighlight,
     marginBottom: spacing.xs,
-    marginHorizontal: spacing.lg,
   },
   historyRow: {
     flexDirection: 'row',

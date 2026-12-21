@@ -46,10 +46,10 @@ export const CounterStrip = React.memo(({ id, category, count, currentCount, isC
         </>
       ) : (
         <>
+          <Text style={[styles.label, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.3}>اضغط للعدّ:</Text>
           <Text style={[styles.count, { color: colors.primary }]} maxFontSizeMultiplier={1.3}>
             {known ? formatCountArabic(currentCount, target, known) : 'العدد غير محدد'}
           </Text>
-          <Text style={[styles.label, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.3}>اضغط للعدّ</Text>
         </>
       )}
     </Pressable>

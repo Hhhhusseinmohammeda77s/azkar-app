@@ -157,13 +157,15 @@ export const FocusMode = React.memo(({ item, category, localFontSize, initialRat
           onLayout={(e) => { dims.current.layout = e.nativeEvent.layout.height; applyRatio(); }}
           onContentSizeChange={(_w, h) => { dims.current.content = h; applyRatio(); }}
         >
-          <DhikrText
-            zekr={item.zekr}
-            description={item.description}
-            reference={item.reference}
-            localFontSize={localFontSize}
-            centered
-          />
+          <View style={styles.readingSurface}>
+            <DhikrText
+              zekr={item.zekr}
+              description={item.description}
+              reference={item.reference}
+              localFontSize={localFontSize}
+              centered
+            />
+          </View>
         </ScrollView>
       </Animated.View>
       <Pressable
@@ -198,7 +200,17 @@ const createStylesFn = (colors: Colors) => StyleSheet.create({
   actionsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   iconBtn: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   scroll: { flex: 1 },
-  scrollContent: { flexGrow: 1, justifyContent: 'center', paddingVertical: spacing.lg, paddingHorizontal: spacing.sm },
+  scrollContent: { flexGrow: 1, justifyContent: 'center', paddingVertical: spacing.md, paddingHorizontal: spacing.xs },
+  readingSurface: {
+    flex: 1,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
+    borderRadius: radius.lg,
+    backgroundColor: colors.neutralSurfaceSoft,
+    paddingVertical: spacing.lg,
+    paddingHorizontal: spacing.md,
+  },
   countBar: {
     minHeight: 60, alignItems: 'center', justifyContent: 'center',
     borderRadius: radius.md, backgroundColor: colors.primary,

@@ -24,8 +24,8 @@ import { getMergedAthkar } from '@/utils/athkarHelpers';
 import { normalizeArabic } from '@/utils/searchHelpers';
 import {
   FOCUS_RETRY_DELAYS_MS, READER_MODES, anchorForDhikr, canUndoReceipt, cappedTimerMs, categoryMarkTransition, clampIndex,
-  initialRatioForAnchor, isReaderMode, isSessionCurrent, localDayString, readerGenerationOf,
-  resolveStartIndex, shouldAnnounceWardCompletion, streakWardForCategory,
+  indexAfterModeSwitch, initialRatioForAnchor, isSessionCurrent, localDayString, readerGenerationOf,
+  resolveReaderMode, resolveStartIndex, shouldAnnounceWardCompletion, streakWardForCategory,
   targetOf, toArabicDigits, wardKeyForCategory,
   type OwnerSession, type ReaderMode,
 } from '@/utils/readerMode';
@@ -90,10 +90,8 @@ const AthkarScreen = () => {
     items.length > 0 && items.every((z) => (s.dailyProgress[z.id] ?? 0) >= targetOf(z.count)));
 
   const wardKey = wardKeyForCategory(decodedCategory);
-  const mode = useReaderStore((s) => {
-    const saved = s.modeByWard[wardKey];
-    return isReaderMode(saved) ? saved : 'safha';
-  });
+  // الصباح والمساء يتشاركان الواجهة المحفوظة، مع قراءة مفاتيح ما قبل التوحيد.
+  const mode = useReaderStore((s) => resolveReaderMode(s.modeByWard, decodedCategory));
   const setMode = useReaderStore((s) => s.setMode);
   const setAnchor = useReaderStore((s) => s.setAnchor);
   const clearAnchor = useReaderStore((s) => s.clearAnchor);
@@ -285,6 +283,21 @@ const AthkarScreen = () => {
       return;
     }
     // لا تبديل يفقد الموضع: المرساة والعدّ في مخازن مشتركة، والنسبة محفوظة.
+    // والنشط المكتمل لا يُهبط عليه: التبديل يذهب لأول غير مكتمل بعده.
+    const list = itemsRef.current;
+    const currentIdx = list.findIndex((z) => z.id === activeIdRef.current);
+    const landing = indexAfterModeSwitch({
+      ids: list.map((z) => z.id),
+      targets: list.map((z) => targetOf(z.count)),
+      progress: useTasbeehStore.getState().dailyProgress,
+      currentIndex: currentIdx >= 0 ? currentIdx : 0,
+    });
+    const landingItem = list[landing];
+    if (landingItem && landingItem.id !== activeIdRef.current) {
+      activeIdRef.current = landingItem.id;
+      setActiveIndex(landing);
+      writeAnchor(landingItem.id, undefined, readerGenerationRef.current);
+    }
     setMode(wardKey, next, readerGenerationRef.current);
     setScrollAnimated(false);
     setScrollSignal((v) => v + 1);
@@ -299,7 +312,7 @@ const AthkarScreen = () => {
         () => activeIdRef.current === targetId && readerGenerationRef.current === generation,
       );
     }
-  }, [mode, wardKey, setMode, landFocus]);
+  }, [mode, wardKey, setMode, landFocus, writeAnchor]);
 
   const openModes = useCallback(() => { cancelFocusRequest(); setModeSheetVisible(true); }, [cancelFocusRequest]);
   const closeModes = useCallback(() => {
@@ -319,16 +332,28 @@ const AthkarScreen = () => {
     const ward = streakWardForCategory(decodedCategory);
     if (ward && transition === 'mark') {
       markCategoryComplete(ward, today);
-      // حذف آخر ذكر غير مكتمل لا يُعلن إتمام ورد لم يحدث بالعدّ.
-      if (shouldAnnounceWardCompletion(previous, allCompleted, prev?.itemCount ?? items.length, items.length)) {
-        announce('ما شاء الله، أتممت هذا الورد');
-      }
     } else if (ward && transition === 'unmark') {
       // التراجع عن عدّة الإكمال يسحب وسم الفئة، وإعادة الإكمال تعيده.
       unmarkCategoryComplete(ward, today);
     }
     markPrevRef.current = { key, value: allCompleted, itemCount: items.length };
   }, [allCompleted, decodedCategory, ownerGeneration, readerEpoch, items.length, markCategoryComplete, unmarkCategoryComplete]);
+
+  // ─── لحظة الإتمام: تظهر عند انتقال الاكتمال بالعدّ داخل الجلسة فقط،
+  // لا عند دخول ورد مكتمل للمراجعة. «مراجعة» تُخفيها وتبقى في الورد.
+  const [completionVisible, setCompletionVisible] = useState(false);
+  const completionPrevRef = useRef<{ key: string; value: boolean; itemCount: number } | null>(null);
+  useEffect(() => {
+    const key = `${ownerGeneration}|${readerEpoch}|${decodedCategory}`;
+    const prev = completionPrevRef.current?.key === key ? completionPrevRef.current : null;
+    if (shouldAnnounceWardCompletion(prev ? prev.value : null, allCompleted, prev?.itemCount ?? items.length, items.length)) {
+      setCompletionVisible(true);
+      announce('تقبّل الله منك، أتممت هذا الورد');
+    } else if (!allCompleted) {
+      setCompletionVisible(false);
+    }
+    completionPrevRef.current = { key, value: allCompleted, itemCount: items.length };
+  }, [allCompleted, decodedCategory, ownerGeneration, readerEpoch, items.length]);
 
   // ─── إدارة الذكر (كما كانت) ───────────────────────────────
   const [selectedZekrId, setSelectedZekrId] = useState<string | null>(null);
@@ -572,6 +597,10 @@ const AthkarScreen = () => {
         onBack={goBack}
         registerModeButtonRef={registerModeButtonRef}
       />
+      {/* جسم القارئ وبطاقة الإتمام في حاوية نسبية: البطاقة تراكب فوق
+          الجسم لا عنصر في التدفق، فلا تقلّص القارئ لحظة الإكمال ولا
+          تغيّر ارتفاع منفذ السبحة فتقلب فرعها محميًا/كاملًا. */}
+      <View style={styles.bodyWrap}>
       <View style={styles.body}>
         {mode === 'safha' && (
           <PageMode
@@ -616,6 +645,17 @@ const AthkarScreen = () => {
             registerFocusRef={registerFocusRef}
           />
         )}
+      </View>
+      {completionVisible && allCompleted && (
+        <View style={styles.completionOverlay}>
+          <CompletionCard
+            items={items}
+            category={decodedCategory}
+            onHome={goHome}
+            onReview={() => setCompletionVisible(false)}
+          />
+        </View>
+      )}
       </View>
       <DockWithUndo
         items={items}
@@ -727,7 +767,9 @@ const DockWithUndo = React.memo(({ items, category, index, total, allCompleted, 
   const receiptItem = lastCounted ? items.find((z) => z.id === lastCounted.id) : undefined;
   // مفعّل فقط إن صلح الآن: نفس الفئة والجيل واليوم والهدف، والعدّ الحالي
   // يساوي countAfter (عدّ بمسار آخر يُطفئ الزر بدل نقرة ميتة صامتة).
-  const canUndo = canUndoReceipt(lastCounted, {
+  // بعد إتمام الورد لا يبقى تراجع الـDock حيًّا بلا معنى يخاطر بلمسة
+  // خاطئة؛ التراجع المقصود داخل بطاقة لحظة الإتمام نفسها.
+  const canUndo = !allCompleted && canUndoReceipt(lastCounted, {
     category,
     generation: dockGeneration,
     owner: getOwnerSession().owner,
@@ -762,6 +804,91 @@ const DockWithUndo = React.memo(({ items, category, index, total, allCompleted, 
 });
 DockWithUndo.displayName = 'DockWithUndo';
 
+// بطاقة لحظة الإتمام: تقبّل الله + مخرج واضح (رئيسية/مراجعة) + تراجع
+// مقصود عن آخر عدّة. تشترك وحدها في إيصال التراجع كالـDock.
+const CompletionCard = React.memo(({ items, category, onHome, onReview }: {
+  items: ReaderItem[];
+  category: string;
+  onHome: () => void;
+  onReview: () => void;
+}) => {
+  const { colors, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  const lastCounted = useReaderStore((s) => s.lastCounted);
+  const dockGeneration = useReaderStore((s) => readerGenerationOf(s.ownerGeneration, s.readerEpoch));
+  const receiptCount = useTasbeehStore((s) =>
+    lastCounted ? (s.dailyProgress[lastCounted.id] ?? 0) : 0);
+  const consumeLastCounted = useReaderStore((s) => s.consumeLastCounted);
+  const decrementCount = useTasbeehStore((s) => s.decrementCount);
+  const receiptItem = lastCounted ? items.find((z) => z.id === lastCounted.id) : undefined;
+  const canUndo = canUndoReceipt(lastCounted, {
+    category,
+    generation: dockGeneration,
+    owner: getOwnerSession().owner,
+    day: localDayString(new Date()),
+    currentTarget: receiptItem ? targetOf(receiptItem.count) : null,
+    currentCount: receiptCount,
+  });
+  const onUndo = useCallback(() => {
+    if (!lastCounted) return;
+    const item = items.find((z) => z.id === lastCounted.id);
+    const receipt = consumeLastCounted(lastCounted.operationId, {
+      currentTarget: item ? targetOf(item.count) : null,
+      currentCount: useTasbeehStore.getState().dailyProgress[lastCounted.id] ?? 0,
+    });
+    if (!receipt) return;
+    const result = decrementCount(receipt.id, receipt.target);
+    if (result.accepted) announce('تم التراجع عن آخر عدّة');
+  }, [lastCounted, items, consumeLastCounted, decrementCount]);
+  const nextLine = category === 'أذكار الصباح'
+    ? 'ورد المساء بعده بإذن الله.'
+    : category === 'أذكار المساء'
+      ? 'ورد النوم بعده بإذن الله.'
+      : category === 'أذكار النوم'
+        ? 'تصبح على خير.'
+        : null;
+  return (
+    <View style={styles.completionCard} accessibilityRole="summary">
+      <Text style={styles.completionTitle}>تقبّل الله منك</Text>
+      <Text style={styles.completionText}>
+        أتممت {category} — {toArabicDigits(items.length)} من {toArabicDigits(items.length)}.
+        {nextLine ? ` ${nextLine}` : ''}
+      </Text>
+      <View style={styles.completionActions}>
+        <Pressable
+          onPress={onHome}
+          style={({ pressed }) => [styles.completionHomeBtn, pressed && { opacity: 0.88 }]}
+          accessibilityRole="button"
+          accessibilityLabel="العودة إلى الرئيسية"
+        >
+          <Ionicons accessible={false} name="home-outline" size={20} color={colors.onAccent} />
+          <Text style={styles.completionHomeText}>الرئيسية</Text>
+        </Pressable>
+        <Pressable
+          onPress={onReview}
+          style={({ pressed }) => [styles.completionReviewBtn, pressed && { opacity: 0.8 }]}
+          accessibilityRole="button"
+          accessibilityLabel="مراجعة الورد المكتمل"
+        >
+          <Text style={styles.completionReviewText}>مراجعة الورد</Text>
+        </Pressable>
+        {canUndo && (
+          <Pressable
+            onPress={onUndo}
+            style={({ pressed }) => [styles.completionUndoBtn, pressed && { opacity: 0.8 }]}
+            accessibilityRole="button"
+            accessibilityLabel="تراجع عن آخر عدّة"
+          >
+            <Ionicons accessible={false} name="arrow-undo-outline" size={18} color={colors.textSecondary} />
+            <Text style={styles.completionUndoText}>تراجع</Text>
+          </Pressable>
+        )}
+      </View>
+    </View>
+  );
+});
+CompletionCard.displayName = 'CompletionCard';
+
 interface SheetRowProps { icon: string; label: string; onPress: () => void; danger?: boolean }
 const SheetRow: React.FC<SheetRowProps> = ({ icon, label, onPress, danger }) => {
   const { colors, createStyles } = useAppTheme();
@@ -784,7 +911,12 @@ export default AthkarScreen;
 
 const createScreenStyles = (colors: Colors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
+  bodyWrap: { flex: 1, position: 'relative' },
   body: { flex: 1 },
+  completionOverlay: {
+    position: 'absolute', start: spacing.lg, end: spacing.lg, bottom: spacing.sm,
+    zIndex: 10, elevation: 6,
+  },
   emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: spacing.lg },
   emptyText: {
     fontFamily: typography.fonts.ui, fontSize: typography.sizes.base,
@@ -796,6 +928,39 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     backgroundColor: colors.primary, borderRadius: radius.md,
   },
   homeButtonText: { color: colors.onAccent, fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base },
+  completionCard: {
+    padding: spacing.md,
+    borderRadius: radius.lg, borderWidth: 1, borderColor: colors.secondaryBorder,
+    backgroundColor: colors.secondarySurface,
+  },
+  completionTitle: {
+    fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.xl,
+    color: colors.textPrimary, textAlign: 'center',
+  },
+  completionText: {
+    fontFamily: typography.fonts.ui, fontSize: typography.sizes.base,
+    lineHeight: typography.sizes.base * typography.lineHeights.ui,
+    color: colors.textSecondary, textAlign: 'center', marginTop: spacing.xs,
+  },
+  completionActions: {
+    flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center',
+    gap: spacing.sm, marginTop: spacing.md,
+  },
+  completionHomeBtn: {
+    minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+    paddingHorizontal: spacing.lg, borderRadius: radius.md, backgroundColor: colors.primary,
+  },
+  completionHomeText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.onAccent },
+  completionReviewBtn: {
+    minHeight: 52, justifyContent: 'center', paddingHorizontal: spacing.lg,
+    borderRadius: radius.md, borderWidth: 1, borderColor: colors.primary,
+  },
+  completionReviewText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.primary },
+  completionUndoBtn: {
+    minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: spacing.xs,
+    paddingHorizontal: spacing.md, borderRadius: radius.md,
+  },
+  completionUndoText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textSecondary },
   sheetBackground: {
     backgroundColor: colors.sheetBackground, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl,
     borderWidth: 1, borderColor: colors.neutralBorder,
@@ -812,9 +977,10 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     borderBottomWidth: 1, borderBottomColor: colors.neutralDividerSoft,
     paddingHorizontal: spacing.sm, borderRadius: radius.sm,
   },
-  sheetRowIcon: { marginLeft: spacing.md },
+  sheetRowIcon: { marginEnd: spacing.md, flexShrink: 0 },
   sheetRowLabel: {
-    flex: 1, fontFamily: typography.fonts.ui, fontSize: typography.sizes.base,
+    flex: 1,
+    minWidth: 0, fontFamily: typography.fonts.ui, fontSize: typography.sizes.base,
     color: colors.textPrimary, textAlign: 'auto',
   },
   fontPillRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: spacing.sm, paddingVertical: spacing.md },

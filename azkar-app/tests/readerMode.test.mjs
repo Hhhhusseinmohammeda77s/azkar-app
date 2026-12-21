@@ -83,6 +83,7 @@ test('arabic digits, target fallback, mode guard, ward keys', () => {
   assert.equal(targetOf(undefined), 1);
   assert.equal(isReaderMode('sabha'), true);
   assert.equal(isReaderMode('pager'), false);
-  assert.equal(wardKeyForCategory('أذكار الصباح'), 'ward:morning');
+  assert.equal(wardKeyForCategory('أذكار الصباح'), 'ward:daily');
+  assert.equal(wardKeyForCategory('أذكار المساء'), 'ward:daily');
   assert.equal(wardKeyForCategory('الأذكار بعد السلام من الصلاة'), 'ward:postPrayer');
 });

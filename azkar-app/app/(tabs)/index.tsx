@@ -2,11 +2,12 @@
 // Now: the clock-based moment, its ward, and the rest of today at a glance.
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as Notifications from 'expo-notifications';
 import { NotificationBanner } from '@/components/ui/NotificationBanner';
 import { radius, spacing, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
@@ -24,6 +25,8 @@ import {
   type Moment,
 } from '@/utils/moments';
 import { pluralize } from '@/utils/pluralize';
+import { formatArabicDay, formatArabicNumber, formatFractionArabic, toArabicDigits } from '@/utils/arabicNumbers';
+import { reminderStatus, type ReminderPermission } from '@/utils/reminderLabel';
 
 type WardKey = 'morning' | 'evening' | 'sleep';
 type WardRouteKey = 'morning' | 'evening' | 'night';
@@ -67,7 +70,7 @@ const zekrCount = (count: number) => pluralize(count, {
 const clockTime = (date: Date) => {
   const hours = String(date.getHours()).padStart(2, '0');
   const minutes = String(date.getMinutes()).padStart(2, '0');
-  return `${hours}:${minutes}`;
+  return toArabicDigits(`${hours}:${minutes}`);
 };
 
 export default function NowScreen() {
@@ -88,7 +91,31 @@ export default function NowScreen() {
   const notifications = useSettingsStore((state) => state.notifications);
   const showAfterPrayerShortcut = useSettingsStore((state) => state.showAfterPrayerShortcut);
   const completionHistory = useStreakStore((state) => state.completionHistory);
+  const graceNoticeFor = useStreakStore((state) => state.graceNoticeFor);
+  const dismissGraceNotice = useStreakStore((state) => state.dismissGraceNotice);
   const [showHint, setShowHint] = useState(true);
+  // إذن الإشعارات الفعلي: علم الإعدادات وحده لا يكفي، فقديم سُحب إذنه
+  // كان يرى «مفعّل الساعة…» بجوار بانر التفعيل حتى زيارة الإعدادات.
+  const [reminderPermission, setReminderPermission] = useState<ReminderPermission>(null);
+  const anyReminderEnabled = notifications.morningEnabled || notifications.eveningEnabled ||
+    notifications.sleepEnabled || notifications.fridayEnabled;
+  useFocusEffect(useCallback(() => {
+    if (!anyReminderEnabled) return;
+    let alive = true;
+    const check = async () => {
+      try {
+        const { status } = await Notifications.getPermissionsAsync();
+        if (alive) setReminderPermission(status);
+      } catch {
+        if (alive) setReminderPermission('undetermined');
+      }
+    };
+    void check();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void check();
+    });
+    return () => { alive = false; subscription.remove(); };
+  }, [anyReminderEnabled]));
 
   // BH2-14: reset the daily counters if the app stayed open across midnight;
   // without this the Now screen keeps showing yesterday's completion.
@@ -140,6 +167,16 @@ export default function NowScreen() {
     : nextWardKey === 'evening'
       ? notifications.eveningEnabled
       : notifications.sleepEnabled;
+  // وقت التذكير نفسه من الإعدادات، لا بداية نافذة الورد — مصدر واحد
+  // للحالة والوقت فلا تناقض بين الرئيسية والإعدادات.
+  const reminderTime = toArabicDigits(
+    `${String(nextWardKey === 'morning' ? notifications.morningHour
+      : nextWardKey === 'evening' ? notifications.eveningHour
+        : notifications.sleepHour).padStart(2, '0')}:${
+      String(nextWardKey === 'morning' ? notifications.morningMinute
+        : nextWardKey === 'evening' ? notifications.eveningMinute
+          : notifications.sleepMinute).padStart(2, '0')}`,
+  );
   const todayRecord = completionHistory[getTodayString()];
   const daySummary: Array<{ key: WardKey; label: string; done: boolean }> = [
     { key: 'morning', label: 'صباح', done: isWardDone('morning') || todayRecord?.morning === true },
@@ -197,6 +234,23 @@ export default function NowScreen() {
       >
         <NotificationBanner />
 
+        {graceNoticeFor && (
+          <View style={styles.graceNotice} accessibilityRole="summary">
+            <Ionicons accessible={false} name="shield-checkmark-outline" size={22} color={colors.primary} />
+            <Text style={styles.graceNoticeText}>
+              حُمِيت سلسلتك: استُخدم يوم سماح عن يوم {formatArabicDay(graceNoticeFor)}، ولم يُحسب يومًا مكتملًا.
+            </Text>
+            <Pressable
+              onPress={dismissGraceNotice}
+              style={({ pressed }) => [styles.graceNoticeButton, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="فهمت، إخفاء إعلان يوم السماح"
+            >
+              <Text style={styles.graceNoticeButtonText}>فهمت</Text>
+            </Pressable>
+          </View>
+        )}
+
         <View style={styles.momentStrip} accessibilityRole="summary">
           <View style={styles.momentTextGroup}>
             <Text style={styles.momentTitle} accessibilityLabel={`الآن: ${MOMENT_NAMES[moment]}`}>
@@ -220,6 +274,7 @@ export default function NowScreen() {
             accessibilityLabel="البحث"
           >
             <Ionicons accessible={false} name="search-outline" size={23} color={colors.textPrimary} />
+            <Text style={styles.iconButtonLabel}>البحث</Text>
           </Pressable>
           <Pressable
             onPress={() => router.push('/favorites')}
@@ -228,6 +283,7 @@ export default function NowScreen() {
             accessibilityLabel="المفضلة"
           >
             <Ionicons accessible={false} name="star-outline" size={23} color={colors.secondary} />
+            <Text style={styles.iconButtonLabel}>المفضلة</Text>
           </Pressable>
         </View>
 
@@ -248,7 +304,7 @@ export default function NowScreen() {
             disabled={currentList.length === 0}
             style={({ pressed }) => [styles.hero, pressed && styles.pressed]}
             accessibilityRole="button"
-            accessibilityLabel={`فتح ${currentWard.title}: ${completedCount} من ${currentList.length} مكتمل`}
+            accessibilityLabel={`فتح ${currentWard.title}: ${formatFractionArabic(completedCount, currentList.length)} مكتمل`}
           >
             <View style={styles.heroHeading}>
               <View style={styles.heroTitleGroup}>
@@ -274,7 +330,9 @@ export default function NowScreen() {
               />
             </View>
             <Text style={styles.progressText}>
-              {completedCount} من {currentList.length} مكتمل
+              {completedCount === 0
+                ? `لم يبدأ بعد · ${formatFractionArabic(completedCount, currentList.length)} مكتمل`
+                : `${formatFractionArabic(completedCount, currentList.length)} مكتمل`}
             </Text>
             <Pressable
               onPress={() => openWard(currentWardKey)}
@@ -291,7 +349,7 @@ export default function NowScreen() {
             {completedCount > 0 && !currentDone && (
               <View style={styles.resumeGroup}>
                 <Text style={styles.resumeText}>
-                  تابع من الذكر {firstIncompleteIndex + 1}
+                  تابع من الذكر {formatArabicNumber(firstIncompleteIndex + 1)}
                 </Text>
                 <Pressable
                   onPress={confirmRestart}
@@ -309,7 +367,7 @@ export default function NowScreen() {
             <Text style={styles.eyebrow}>ما التالي؟</Text>
             <Text style={styles.heroTitle}>وقت هادئ بين الوردين</Text>
             <Text style={styles.daytimeText}>
-              {nextWard.title} يبدأ حوالي {nextTime}. يمكنك أيضًا فتح أي ورد من المكتبة.
+              {nextWard.title} يبدأ حوالي {toArabicDigits(nextTime)}. يمكنك أيضًا فتح أي ورد من المكتبة.
             </Text>
             {!isWardDone('morning') && (
               <Pressable
@@ -376,7 +434,15 @@ export default function NowScreen() {
           </View>
           <Text style={styles.nextTitle}>{nextWard.title}</Text>
           <Text style={styles.nextMeta}>
-            يبدأ حوالي {nextTime} · {reminderEnabled ? 'تذكير مفعّل' : 'التذكير غير مفعّل'}
+            يبدأ حوالي {toArabicDigits(nextTime)} · {(() => {
+              const status = reminderStatus(reminderEnabled, reminderPermission);
+              if (status === 'on') return `تذكير ${nextWard.title} مفعّل الساعة ${reminderTime}`;
+              if (status === 'no-permission') {
+                return `تذكير ${nextWard.title} مفعّل في الإعدادات لكن إذن الإشعارات غير ممنوح، فلن يصلك`;
+              }
+              if (status === 'checking') return `تذكير ${nextWard.title}: جارٍ التحقق من إذن الإشعارات`;
+              return `تذكير ${nextWard.title} غير مفعّل`;
+            })()}
           </Text>
           <Pressable
             onPress={() => openWard(nextWardKey)}
@@ -430,6 +496,24 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   content: {
     paddingBottom: spacing.xl,
   },
+  graceNotice: {
+    flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm,
+    marginHorizontal: spacing.md, marginTop: spacing.sm, padding: spacing.md,
+    backgroundColor: colors.primarySurfaceSoft, borderColor: colors.primaryBorder,
+    borderWidth: 1, borderRadius: radius.md,
+  },
+  graceNoticeText: {
+    flex: 1, minWidth: 180, fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.sm, lineHeight: 20, color: colors.textPrimary,
+    textAlign: 'auto',
+  },
+  graceNoticeButton: {
+    minHeight: 48, justifyContent: 'center', paddingHorizontal: spacing.md,
+    borderRadius: radius.md, borderWidth: 1, borderColor: colors.primary,
+  },
+  graceNoticeButtonText: {
+    fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.primary,
+  },
   momentStrip: {
     minHeight: 72,
     marginHorizontal: spacing.md,
@@ -447,6 +531,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   momentTextGroup: {
     flex: 1,
+    minWidth: 0,
   },
   momentTitle: {
     fontFamily: typography.fonts.uiBold,
@@ -473,11 +558,14 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.lg,
     color: colors.textHighlight,
-    textAlign: 'left',
-    writingDirection: 'ltr',
+    textAlign: 'auto',
+    writingDirection: 'rtl',
   },
   topActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    // موضع الجهاز الأصلي: flex-end = يسار الشاشة تحت forceRTL.
+    // قلبها لليمين في الجولة الأولى كان تغييرًا غير مشخّص — أُرجع.
     justifyContent: 'flex-end',
     gap: spacing.sm,
     marginHorizontal: spacing.md,
@@ -486,8 +574,11 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   iconButton: {
     minWidth: 48,
     minHeight: 48,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
     borderRadius: radius.md,
     // Light redesign: a visible container — neutralSurface was ~1.03:1
     // against the page background in light mode (invisible buttons).
@@ -496,9 +587,14 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.textSecondary,
   },
+  iconButtonLabel: {
+    fontFamily: typography.fonts.uiBold,
+    fontSize: typography.sizes.sm,
+    color: colors.textPrimary,
+  },
   hint: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: spacing.sm,
     marginHorizontal: spacing.md,
     marginTop: spacing.md,
@@ -516,6 +612,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     marginHorizontal: spacing.md,
     marginTop: spacing.md,
     padding: spacing.lg,
+    paddingTop: spacing.md,
     backgroundColor: colors.surface,
     borderColor: colors.surfaceBorder,
     borderWidth: 1,
@@ -555,7 +652,9 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   progressTrack: {
     height: 10,
-    marginTop: spacing.lg,
+    marginTop: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
     overflow: 'hidden',
     borderRadius: radius.full,
     backgroundColor: colors.track,

@@ -12,6 +12,7 @@ import { getTodayDateString, getMergedAthkar } from '@/utils/athkarHelpers';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { useCustomZekrStore } from '@/store/useCustomZekrStore';
 import { pluralize } from '@/utils/pluralize';
+import { formatArabicNumber } from '@/utils/arabicNumbers';
 import { usePreferenceStore } from '@/store/usePreferenceStore';
 
 interface CategoryCardProps {
@@ -166,7 +167,7 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
                   </Text>
                   {visits > 0 && (
                     <Text style={[styles.subtitle, { fontSize: typography.sizes.xs }]}>
-                      • عدد الزيارات: {visits}
+                      • عدد الزيارات: {formatArabicNumber(visits)}
                     </Text>
                   )}
                 </View>
@@ -240,7 +241,11 @@ export const CategoryCard: React.FC<CategoryCardProps> = React.memo(
 CategoryCard.displayName = 'CategoryCard';
 
 const createScreenStyles = (colors: Colors) => StyleSheet.create({
+  // flex:1 — بدونها ينكمش الابن داخل cardWrapper الصفي لعرض محتواه
+  // وينهار عمود النص المرن (بطاقات ضيقة فارغة على الجهاز).
   cardContainer: {
+    flex: 1,
+    minWidth: 0,
     marginBottom: spacing.sm,
   },
   card: {
@@ -267,12 +272,14 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     marginBottom: spacing.xs,
   },
   title: {
+    flexShrink: 1,
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
     color: colors.textPrimary,
     textAlign: 'auto',
   },
   customBadge: {
+    flexShrink: 0,
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.xs,
     borderRadius: radius.full,
@@ -308,7 +315,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   manageButton: {
     position: 'absolute',
-    right: spacing.sm,
+    end: spacing.sm,
     width: 48,
     height: 48,
     borderRadius: radius.full,

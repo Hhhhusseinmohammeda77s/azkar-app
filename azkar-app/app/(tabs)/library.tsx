@@ -13,6 +13,7 @@ import { spacing, typography, radius, type Colors } from '@/constants/theme';
 import { getDueGroupId, getMomentLabel, getSearchMoment } from '@/utils/searchHelpers';
 import { useMomentClock, useMomentSettings } from '@/utils/moments';
 import { useCustomGroupsStore } from '@/store/useCustomGroupsStore';
+import { formatArabicNumber } from '@/utils/arabicNumbers';
 
 const LibraryScreen = () => {
   const { colors, glassStyles, createStyles } = useAppTheme();
@@ -75,9 +76,9 @@ const LibraryScreen = () => {
     const refsCount = useCustomGroupsStore.getState().getCategoryRefsInGroup(groupId).length;
     const totalCategories = categoryCount + customCategoriesCount;
 
-    const message = `سيُحذف مجموعة "${title}". الفئات المرجعية (${refsCount}) تبقى في مجموعاتها الأصلية، ${
+    const message = `سيُحذف مجموعة "${title}". الفئات المرجعية (${formatArabicNumber(refsCount)}) تبقى في مجموعاتها الأصلية، ${
       customCategoriesCount > 0
-        ? `والفئات المخصصة داخلها (${customCategoriesCount}) ستُحذف بأذكارها`
+        ? `والفئات المخصصة داخلها (${formatArabicNumber(customCategoriesCount)}) ستُحذف بأذكارها`
         : 'ولا توجد فئات مخصصة داخلها'
     }.`;
 
@@ -142,7 +143,7 @@ const LibraryScreen = () => {
         <Ionicons accessible={false} name="add-circle-outline" size={28} color={colors.secondary} />
       </View>
       <View style={styles.emptyCustomTextContainer}>
-        <Text style={styles.sectionTitle}>مجموعاتي</Text>
+        <Text style={styles.sectionTitle}>أنشئ مجموعتك الأولى</Text>
         <Text style={styles.emptyCustomSubtitle}>
           اجمع فئات من مجموعات مختلفة أو أنشئ فئاتك الخاصة
         </Text>
@@ -193,7 +194,7 @@ const LibraryScreen = () => {
 
         {/* Custom Groups Section */}
         <View style={styles.customGroupsSection}>
-          <View style={styles.headingRow}>
+          <View style={[styles.headingRow, styles.headingRowInset]}>
             <Text style={styles.sectionTitle}>مجموعاتي</Text>
             <Pressable
               onPress={handleCreateGroup}
@@ -208,7 +209,7 @@ const LibraryScreen = () => {
             </Pressable>
           </View>
           {hasCustomGroups ? (
-            <View style={styles.grid}>
+            <View style={[styles.grid, styles.gridInset]}>
               {customGroups.map((group, index) => renderCustomGroupCard(group, index))}
             </View>
           ) : (
@@ -369,8 +370,16 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    // قيعان بطاقات الصف مستوية: الحاويات تتمدد لارتفاع الصف.
+    alignItems: 'stretch',
     justifyContent: 'space-between',
     paddingHorizontal: spacing.lg,
+  },
+  headingRowInset: {
+    marginHorizontal: 0,
+  },
+  gridInset: {
+    paddingHorizontal: 0,
   },
   customGroupsSection: {
     marginHorizontal: spacing.lg,
@@ -434,12 +443,18 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     marginBottom: spacing.md,
   },
   modalTitle: {
+    flex: 1,
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.lg,
     color: colors.textPrimary,
+    textAlign: 'auto',
+    writingDirection: 'rtl',
   },
   modalClose: {
-    padding: spacing.xs,
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modalInput: {
     height: 48,
@@ -452,6 +467,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     color: colors.textPrimary,
     backgroundColor: colors.background,
     marginBottom: spacing.md,
+    // بلا textAlign/writingDirection: TextInput يفسّر المحاذاة فيزيائيًا
+    // بخلاف Text، وforceRTL يكفي لبدء العربية يمينًا دون قلب اللاتينية.
   },
   modalActions: {
     flexDirection: 'row',
@@ -460,6 +477,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     marginTop: spacing.md,
   },
   modalActionCancel: {
+    minHeight: 48,
+    justifyContent: 'center',
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
     borderRadius: radius.md,
@@ -470,6 +489,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     color: colors.textSecondary,
   },
   modalActionConfirm: {
+    minHeight: 48,
+    justifyContent: 'center',
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
     borderRadius: radius.md,

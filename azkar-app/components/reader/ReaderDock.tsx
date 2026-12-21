@@ -34,7 +34,7 @@ export const ReaderDock = React.memo(({ index, total, allCompleted, canUndo, onP
     ? 'لا أذكار'
     : allCompleted
       ? 'أتممت هذا الورد'
-      : formatCountArabic(index + 1, total, true);
+      : `الذكر ${formatCountArabic(index + 1, total, true)}`;
   return (
     <View style={[styles.dock, { height: stableHeight.current + Math.max(insets.bottom, spacing.sm), paddingBottom: Math.max(insets.bottom, spacing.sm) }]}>
       <Pressable
@@ -120,5 +120,5 @@ const createStylesFn = (colors: Colors) => StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   undoBtn: { height: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md },
-  undoText: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary },
+  undoText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textSecondary },
 });

@@ -2,7 +2,7 @@
 // آخر سبعة أيام: الصباح والمساء والنوم مستقلة، واليوم الجزئي ظاهر.
 
 import React, { useMemo, useState, useCallback } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { spacing, radius, typography, type Colors } from '@/constants/theme';
@@ -11,6 +11,7 @@ import { useStreakStore, getTodayString } from '@/store/useStreakStore';
 import { useFocusEffect } from 'expo-router';
 import { useMomentClock } from '@/utils/moments';
 import { pluralize } from '@/utils/pluralize';
+import { formatArabicNumber } from '@/utils/arabicNumbers';
 
 const DAY_ABBREVIATIONS: Record<string, string> = {
   'الأحد': 'ح',
@@ -27,6 +28,13 @@ const wardForms = { one: 'ورد', two: 'وردان', few: 'أوراد', many: '
 const WeeklyStatsScreen = () => {
   const { colors, glassStyles, createStyles, fontScale } = useAppTheme();
   const styles = createStyles(createScreenStyles);
+  const { width: windowWidth } = useWindowDimensions();
+  // سبعة أعمدة بعرض ~٣١dp عند ٣٢٠ تقصّ «مكتمل» (٣٨٫٦dp): دون ٤٨٠dp
+  // شبكة ٤+٣ بأعمدة متساوية وعمود أقصر، وعند خط كبير ٣+٣+١.
+  const chartGridStyle = fontScale > 1 ? styles.chartDayLargeText
+    : windowWidth < 480 ? styles.chartDayGrid : undefined;
+  const barTrackStyle = fontScale > 1 ? styles.barTrackLargeText
+    : windowWidth < 480 ? styles.barTrackGrid : undefined;
   const completionHistory = useStreakStore((state) => state.completionHistory);
   const getWeeklyStats = useStreakStore((state) => state.getWeeklyStats);
   const now = useMomentClock();
@@ -57,13 +65,13 @@ const WeeklyStatsScreen = () => {
         <View style={styles.summaryRow}>
           <View style={[styles.summaryCard, glassStyles.glassPanel]}>
             <Ionicons accessible={false} name="checkbox-outline" size={24} color={colors.primary} />
-            <Text style={styles.summaryNumber}>{pluralize(stats.completedWards, wardForms)} / 21</Text>
+            <Text style={styles.summaryNumber}>{pluralize(stats.completedWards, wardForms)} من ٢١</Text>
             <Text style={styles.summaryLabel}>أوراد مكتملة</Text>
             <Text style={styles.definition}>كل صباح ومساء ونوم = ورد مستقل.</Text>
           </View>
           <View style={[styles.summaryCard, glassStyles.glassPanel]}>
             <Ionicons accessible={false} name="calendar-outline" size={24} color={colors.secondary} />
-            <Text style={styles.summaryNumber}>{pluralize(stats.completedDays, dayForms)} / 7</Text>
+            <Text style={styles.summaryNumber}>{pluralize(stats.completedDays, dayForms)} من ٧</Text>
             <Text style={styles.summaryLabel}>أيام مكتملة</Text>
             <Text style={styles.definition}>اليوم المكتمل = ورد الصباح + ورد المساء.</Text>
           </View>
@@ -75,12 +83,12 @@ const WeeklyStatsScreen = () => {
             {stats.days.map((day) => (
               <View
                 key={day.date}
-                style={[styles.chartDay, fontScale > 1 && styles.chartDayLargeText]}
+                style={[styles.chartDay, chartGridStyle]}
                 accessible={true}
                 accessibilityLabel={`${day.dayLabel}: ${pluralize(day.completedWards, wardForms)}؛ الصباح ${day.morning ? 'مكتمل' : 'لم يكتمل'}، المساء ${day.evening ? 'مكتمل' : 'لم يكتمل'}، النوم ${day.sleep ? 'مكتمل' : 'لم يكتمل'}`}
               >
-                <Text style={styles.wardCount}>{day.completedWards}</Text>
-                <View style={styles.barTrack}>
+                <Text style={styles.wardCount}>{formatArabicNumber(day.completedWards)}</Text>
+                <View style={[styles.barTrack, barTrackStyle]}>
                   <View
                     style={[
                       styles.barFill,
@@ -99,7 +107,7 @@ const WeeklyStatsScreen = () => {
             ))}
           </View>
           <Text style={styles.chartHint}>
-            ارتفاع العمود من 3: صباح + مساء + نوم. «جزئي» = صباح أو مساء فقط.
+            ارتفاع العمود من ٣: صباح + مساء + نوم. «جزئي» = ورد واحد على الأقل دون اليوم الكامل (الصباح + المساء).
           </Text>
           <View style={styles.wardsTable}>
             {stats.days.map((day) => (
@@ -124,7 +132,7 @@ const WeeklyStatsScreen = () => {
             </Text>
             {stats.bestDay && stats.bestDay.completedWards > 0 && (
               <Text style={styles.bestDayDetail}>
-                {pluralize(stats.bestDay.completedWards, wardForms)} مكتملة من 3
+                {pluralize(stats.bestDay.completedWards, wardForms)} مكتملة من ٣
               </Text>
             )}
           </View>
@@ -141,15 +149,15 @@ const WeeklyStatsScreen = () => {
               <View style={styles.comparisonRow}>
                 <Text style={styles.comparisonLabel}>الأوراد المكتملة</Text>
                 <Text style={styles.comparisonValues}>
-                  {stats.completedWards} / 21
-                  <Text style={styles.previousValue}> مقابل {previousWeek.completedWards} / 21</Text>
+                  {formatArabicNumber(stats.completedWards)} من ٢١
+                  <Text style={styles.previousValue}> مقابل {formatArabicNumber(previousWeek.completedWards)} من ٢١</Text>
                 </Text>
               </View>
               <View style={styles.comparisonRow}>
                 <Text style={styles.comparisonLabel}>الأيام المكتملة</Text>
                 <Text style={styles.comparisonValues}>
-                  {stats.completedDays} / 7
-                  <Text style={styles.previousValue}> مقابل {previousWeek.completedDays} / 7</Text>
+                  {formatArabicNumber(stats.completedDays)} من ٧
+                  <Text style={styles.previousValue}> مقابل {formatArabicNumber(previousWeek.completedDays)} من ٧</Text>
                 </Text>
               </View>
               <Text style={styles.comparisonNote}>
@@ -159,7 +167,7 @@ const WeeklyStatsScreen = () => {
                     ? `أكملت ${pluralize(daysDifference, dayForms)} إضافية عن الأسبوع السابق.`
                     : `أكملت ${pluralize(Math.abs(daysDifference), dayForms)} أقل من الأسبوع السابق.`}
               </Text>
-              <Text style={styles.definition}>لكل أسبوع 7 أيام و21 وردًا ممكنًا، بالتعريف نفسه.</Text>
+              <Text style={styles.definition}>لكل أسبوع ٧ أيام و٢١ وردًا ممكنًا، بالتعريف نفسه.</Text>
             </>
           ) : (
             <View style={styles.emptyComparison}>
@@ -179,40 +187,43 @@ export default WeeklyStatsScreen;
 const createScreenStyles = (colors: Colors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   scrollContent: { padding: spacing.lg, paddingBottom: spacing.xl },
-  header: { alignItems: 'flex-end', marginBottom: spacing.lg },
-  headerTitle: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.xl, color: colors.textPrimary },
+  header: { alignItems: 'flex-start', marginBottom: spacing.lg },
+  headerTitle: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.xl, color: colors.textPrimary, textAlign: 'auto', writingDirection: 'rtl' },
   headerSubtitle: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.base, color: colors.textSecondary, textAlign: 'auto', marginTop: spacing.xs },
-  summaryRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: spacing.md, marginBottom: spacing.md },
-  summaryCard: { flexGrow: 1, flexBasis: 130, alignItems: 'center', padding: spacing.md, gap: spacing.xs },
+  summaryRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, marginBottom: spacing.md },
+  summaryCard: { flexGrow: 1, flexBasis: '45%', minWidth: 0, alignItems: 'center', padding: spacing.md, gap: spacing.xs },
   summaryNumber: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, textAlign: 'center' },
   summaryLabel: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.textSecondary },
   definition: { fontFamily: typography.fonts.ui, fontSize: 13, lineHeight: 20, color: colors.textSecondary, textAlign: 'center', marginTop: spacing.xs },
   sectionCard: { padding: spacing.md, marginBottom: spacing.md },
   sectionTitle: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, textAlign: 'auto', marginBottom: spacing.md },
-  chart: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: spacing.xs, minHeight: 224 },
-  chartDay: { flexGrow: 1, flexBasis: 40, alignItems: 'center', justifyContent: 'flex-end', gap: spacing.sm },
-  chartDayLargeText: { flexBasis: '45%' },
+  chart: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-start', alignItems: 'flex-end', gap: spacing.xs, rowGap: spacing.md },
+  chartDay: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'flex-end', gap: spacing.sm },
+  chartDayGrid: { flexBasis: '23%', flexGrow: 1, maxWidth: '23.8%' },
+  chartDayLargeText: { flexBasis: '30%', flexGrow: 1, maxWidth: '31.5%' },
   wardCount: { fontFamily: typography.fonts.uiBold, fontSize: 13, color: colors.textPrimary },
-  barTrack: { width: 26, height: 144, justifyContent: 'flex-end', backgroundColor: colors.surface, borderRadius: radius.sm, overflow: 'hidden' },
+  barTrack: { width: '72%', maxWidth: 26, height: 144, justifyContent: 'flex-end', backgroundColor: colors.surface, borderRadius: radius.sm, overflow: 'hidden' },
+  barTrackGrid: { height: 88 },
+  barTrackLargeText: { height: 72 },
   barFill: { width: '100%', minHeight: 3, borderRadius: radius.sm },
   dayLabel: { fontFamily: typography.fonts.uiBold, fontSize: 13, color: colors.textSecondary },
   todayLabel: { color: colors.secondary },
-  dayState: { fontFamily: typography.fonts.ui, fontSize: 13, color: colors.textSecondary },
+  dayState: { fontFamily: typography.fonts.ui, fontSize: 13, lineHeight: 19, color: colors.textSecondary, textAlign: 'center' },
   chartHint: { fontFamily: typography.fonts.ui, fontSize: 13, lineHeight: 20, color: colors.textSecondary, textAlign: 'center', marginTop: spacing.md },
   wardsTable: { marginTop: spacing.md },
-  wardRow: { borderTopWidth: 1, borderTopColor: colors.surfaceBorder, paddingVertical: spacing.sm },
+  wardRow: { borderWidth: 1, borderColor: colors.surfaceBorder, borderRadius: radius.md, padding: spacing.sm, marginBottom: spacing.sm, backgroundColor: colors.neutralSurfaceSoft },
   wardDay: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, textAlign: 'auto', marginBottom: spacing.xs },
   wardValue: { fontFamily: typography.fonts.ui, fontSize: 13, lineHeight: 20, color: colors.textSecondary, textAlign: 'auto' },
-  bestDayCard: { flexDirection: 'row-reverse', alignItems: 'center', padding: spacing.md, marginBottom: spacing.md, gap: spacing.md },
-  bestDayTextContainer: { flex: 1, alignItems: 'flex-end' },
-  bestDayLabel: { fontFamily: typography.fonts.ui, fontSize: 13, color: colors.textSecondary },
+  bestDayCard: { flexDirection: 'row', alignItems: 'center', padding: spacing.md, marginBottom: spacing.md, gap: spacing.md },
+  bestDayTextContainer: { flex: 1, minWidth: 0, alignItems: 'flex-start' },
+  bestDayLabel: { fontFamily: typography.fonts.ui, fontSize: 13, color: colors.textSecondary, textAlign: 'auto', writingDirection: 'rtl' },
   bestDayName: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.lg, color: colors.textPrimary, textAlign: 'auto' },
-  bestDayDetail: { fontFamily: typography.fonts.ui, fontSize: 13, color: colors.primary },
-  trendRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
-  trendLabel: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base },
-  comparisonRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.surfaceBorder, gap: spacing.sm },
+  bestDayDetail: { fontFamily: typography.fonts.ui, fontSize: 13, color: colors.primary, textAlign: 'auto', writingDirection: 'rtl' },
+  trendRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
+  trendLabel: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, flexShrink: 1, textAlign: 'auto', writingDirection: 'rtl' },
+  comparisonRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.surfaceBorder, gap: spacing.sm },
   comparisonLabel: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.base, color: colors.textPrimary, flexShrink: 1 },
-  comparisonValues: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.textPrimary, textAlign: 'left' },
+  comparisonValues: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.textPrimary, textAlign: 'auto', writingDirection: 'rtl', flexShrink: 1 },
   previousValue: { fontFamily: typography.fonts.ui, fontSize: 13, color: colors.textSecondary },
   comparisonNote: { fontFamily: typography.fonts.ui, fontSize: 13, lineHeight: 20, color: colors.textSecondary, textAlign: 'auto', marginTop: spacing.md },
   emptyComparison: { alignItems: 'center', paddingVertical: spacing.md, gap: spacing.sm },

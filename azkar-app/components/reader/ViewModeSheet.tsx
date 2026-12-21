@@ -111,7 +111,7 @@ export const ViewModeSheet = React.memo(({ visible, mode, onSelect, onClose }: P
           <ScrollView
             style={styles.scroll}
             contentContainerStyle={styles.scrollContent}
-            showsVerticalScrollIndicator={false}
+            showsVerticalScrollIndicator={true}
           >
             {READER_MODES.map((item) => {
               const selected = item.id === mode;
@@ -149,28 +149,28 @@ const createStylesFn = (colors: Colors) => StyleSheet.create({
     backgroundColor: colors.sheetBackground,
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
-    padding: spacing.lg,
-    maxHeight: '88%',
+    padding: spacing.md,
+    maxHeight: '92%',
   },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   title: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.lg, color: colors.textPrimary, textAlign: 'auto' },
   closeBtn: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   subtitle: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary, textAlign: 'auto', marginBottom: spacing.sm },
   scroll: { flexGrow: 0, flexShrink: 1 },
-  scrollContent: { gap: spacing.sm },
+  scrollContent: { gap: spacing.sm, paddingBottom: spacing.xs },
   card: {
-    minHeight: 72,
+    minHeight: 64,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.md,
-    padding: spacing.md,
+    gap: spacing.sm,
+    padding: spacing.sm,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.neutralBorder,
     backgroundColor: colors.surface,
   },
   cardSelected: { borderColor: colors.primary, backgroundColor: colors.primarySurfaceSoft },
-  cardText: { flex: 1, gap: 2 },
+  cardText: { flex: 1, minWidth: 0, gap: 2 },
   cardName: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, textAlign: 'auto' },
-  cardBehavior: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary, textAlign: 'auto' },
+  cardBehavior: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, lineHeight: 20, color: colors.textSecondary, textAlign: 'auto' },
 });

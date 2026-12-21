@@ -4,11 +4,14 @@
 import { create } from 'zustand';
 import { createMMKV } from 'react-native-mmkv';
 import { loadOwnedValue, saveOwnedValue, removeOwnedValue } from '@/utils/localOwnerStorage';
+import {
+  calculateStreakStrength, isFullDay, isPartialDay, type DayCompletion,
+} from '@/utils/streakMath';
+
+export { calculateStreakStrength, dayScore, type DayCompletion } from '@/utils/streakMath';
 
 const storage = createMMKV({ id: 'streak-storage' });
 const ARABIC_DAYS = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
-const STRENGTH_WINDOW_DAYS = 28;
-const MISSED_DAY_FACTOR = 0.9;
 const MAX_YESTERDAY_REPAIRS_PER_MONTH = 2;
 
 export const toLocalDateString = (date: Date): string => {
@@ -35,12 +38,6 @@ export const getDateNDaysBefore = (dateString: string, n: number): string => {
 
 const getDayLabel = (dateString: string): string =>
   ARABIC_DAYS[new Date(`${dateString}T12:00:00`).getDay()];
-
-const isFullDay = (record?: DayCompletion): boolean =>
-  record?.morning === true && record?.evening === true;
-
-const isPartialDay = (record?: DayCompletion): boolean =>
-  !isFullDay(record) && (record?.morning === true || record?.evening === true);
 
 const pruneHistory = (history: Record<string, DayCompletion>): Record<string, DayCompletion> => {
   const cutoff = getDateNDaysAgo(365);
@@ -72,26 +69,6 @@ const getCurrentStreakState = (
 
 export const isGraceAvailable = (graceUsedDates: string[], today = getTodayString()): boolean =>
   !graceUsedDates.some((date) => getGraceKey(date) === getGraceKey(today));
-
-export const calculateStreakStrength = (
-  history: Record<string, DayCompletion>,
-  today = getTodayString(),
-): number => {
-  let strength = 0;
-  for (let i = STRENGTH_WINDOW_DAYS - 1; i >= 0; i--) {
-    const record = history[getDateNDaysBefore(today, i)];
-    strength = isFullDay(record)
-      ? strength + (100 - strength) / STRENGTH_WINDOW_DAYS
-      : strength * MISSED_DAY_FACTOR;
-  }
-  return Math.round(strength);
-};
-
-export interface DayCompletion {
-  morning: boolean;
-  evening: boolean;
-  sleep: boolean;
-}
 
 export type DayCompletionStatus = 'empty' | 'partial' | 'complete';
 
@@ -128,6 +105,9 @@ interface StreakState {
   firstUseDate: string | null;
   completionHistory: Record<string, DayCompletion>;
   graceUsedDates: string[];
+  // إعلان استهلاك سماح لم يُقرأ بعد (تاريخ اليوم المحمي) — محلي فقط،
+  // لا يدخل النسخة الاحتياطية ولا المزامنة.
+  graceNoticeFor: string | null;
   repairedYesterdayDates: string[];
   totalAthkarCount: number;
 
@@ -144,11 +124,13 @@ interface StreakState {
   getYesterdayRepairStatus: () => {
     canRepair: boolean;
     alreadyCompleted: boolean;
+    graceUsedForYesterday: boolean;
     usedThisMonth: number;
     remainingThisMonth: number;
     reason: string | null;
   };
   repairYesterday: () => boolean;
+  dismissGraceNotice: () => void;
   getWeeklyStats: () => WeeklyStats;
   // firstUseDate والإصلاحات محليان حتى يُضافا إلى مخطط المزامنة.
   hydrateFromCloud: (data: {
@@ -175,6 +157,7 @@ interface PersistedStreakData {
   firstUseDate?: string | null;
   completionHistory?: Record<string, DayCompletion>;
   graceUsedDates?: string[];
+  graceNoticeFor?: string | null;
   repairedYesterdayDates?: string[];
   totalAthkarCount?: number;
 }
@@ -194,6 +177,7 @@ export const useStreakStore = create<StreakState>((set, get) => {
       firstUseDate: state.firstUseDate,
       completionHistory: state.completionHistory,
       graceUsedDates: state.graceUsedDates,
+      graceNoticeFor: state.graceNoticeFor,
       repairedYesterdayDates: state.repairedYesterdayDates,
       totalAthkarCount: state.totalAthkarCount,
     });
@@ -211,6 +195,7 @@ export const useStreakStore = create<StreakState>((set, get) => {
     firstUseDate: initialFirstUseDate,
     completionHistory: initialSavedData.completionHistory ?? {},
     graceUsedDates: initialSavedData.graceUsedDates ?? [],
+    graceNoticeFor: initialSavedData.graceNoticeFor ?? null,
     repairedYesterdayDates: initialSavedData.repairedYesterdayDates ?? [],
     totalAthkarCount: initialSavedData.totalAthkarCount ?? 0,
 
@@ -236,9 +221,13 @@ export const useStreakStore = create<StreakState>((set, get) => {
         !nextDayIsRecorded &&
         (graceAlreadyRecorded || isGraceAvailable(state.graceUsedDates, today))
       ) {
-        // يحمي السماح سلسلة الأمس حتى إكمال اليوم؛ لا يضيف يومًا مكتملًا وهميًا.
+        // يحمي السماح سلسلة الأمس حتى إكمال اليوم؛ لا يضيف يومًا مكتملًا
+        // وهميًا. والاستهلاك يُعلَن لا يحدث صامتًا: إشعار يبقى حتى يُقرأ.
         if (!graceAlreadyRecorded) {
-          update({ graceUsedDates: [...state.graceUsedDates, missedDate] });
+          update({
+            graceUsedDates: [...state.graceUsedDates, missedDate],
+            graceNoticeFor: missedDate,
+          });
         }
         return;
       }
@@ -336,7 +325,7 @@ export const useStreakStore = create<StreakState>((set, get) => {
 
     getMonthlyCompletionRate: () => get().getMonthlyStats().rate,
 
-    getStreakStrength: () => calculateStreakStrength(get().completionHistory),
+    getStreakStrength: () => calculateStreakStrength(get().completionHistory, getTodayString(), get().firstUseDate),
 
     getGraceStatus: () => {
       const today = getTodayString();
@@ -365,7 +354,10 @@ export const useStreakStore = create<StreakState>((set, get) => {
       if (alreadyCompleted) reason = 'الأمس مكتمل بالفعل.';
       else if (beforeFirstUse) reason = 'الأمس يسبق أول استخدام مسجل للتطبيق.';
       else if (remainingThisMonth === 0) reason = 'استخدمت إصلاحَي الأمس المتاحين هذا الشهر.';
-      return { canRepair, alreadyCompleted, usedThisMonth, remainingThisMonth, reason };
+      return {
+        canRepair, alreadyCompleted, usedThisMonth, remainingThisMonth, reason,
+        graceUsedForYesterday: state.graceUsedDates.includes(yesterday),
+      };
     },
 
     repairYesterday: () => {
@@ -374,10 +366,18 @@ export const useStreakStore = create<StreakState>((set, get) => {
       const yesterday = getDateNDaysAgo(1);
       state.markCategoryComplete('morning', yesterday);
       state.markCategoryComplete('evening', yesterday);
+      // إصلاح أمس بعد استهلاك السماح عنه يردّ يوم السماح: لا حمايتان
+      // مدفوعتان عن اليوم نفسه.
       update({
         repairedYesterdayDates: [...get().repairedYesterdayDates, yesterday],
+        graceUsedDates: get().graceUsedDates.filter((date) => date !== yesterday),
+        graceNoticeFor: get().graceNoticeFor === yesterday ? null : get().graceNoticeFor,
       });
       return true;
+    },
+
+    dismissGraceNotice: () => {
+      if (get().graceNoticeFor !== null) update({ graceNoticeFor: null });
     },
 
     getWeeklyStats: () => {
@@ -452,6 +452,7 @@ export const useStreakStore = create<StreakState>((set, get) => {
         firstUseDate: today,
         completionHistory: {},
         graceUsedDates: [],
+        graceNoticeFor: null,
         repairedYesterdayDates: [],
         totalAthkarCount: 0,
       });
@@ -467,6 +468,7 @@ export const useStreakStore = create<StreakState>((set, get) => {
         firstUseDate: saved.firstUseDate ?? getTodayString(),
         completionHistory: saved.completionHistory ?? {},
         graceUsedDates: saved.graceUsedDates ?? [],
+        graceNoticeFor: saved.graceNoticeFor ?? null,
         repairedYesterdayDates: saved.repairedYesterdayDates ?? [],
         totalAthkarCount: saved.totalAthkarCount ?? 0,
       });
@@ -483,6 +485,7 @@ export const useStreakStore = create<StreakState>((set, get) => {
         firstUseDate: data.firstUseDate,
         completionHistory: data.completionHistory,
         graceUsedDates: data.graceUsedDates,
+        graceNoticeFor: null,
         repairedYesterdayDates: data.repairedYesterdayDates,
         totalAthkarCount: data.totalAthkarCount,
       });

@@ -28,6 +28,7 @@ import { createMMKV } from 'react-native-mmkv';
 import { getOwnedStorageKey } from '@/utils/localOwnerStorage';
 import { SEARCH_HISTORY_KEY } from '@/utils/searchHistoryStorage';
 import { pluralize } from '@/utils/pluralize';
+import { toArabicDigits } from '@/utils/arabicNumbers';
 import { DEFAULT_MOMENT_WINDOWS, getMomentLabel, getMomentWindows, setMomentWindows, setNightModeOverride, useMomentSettings, type Moment } from '@/utils/moments';
 import { createBackup, restoreParsedBackup, RestoreFailedError } from '@/utils/restoreBackup';
 import { InvalidBackupError, parseBackup, type ParsedBackup } from '@/utils/backup';
@@ -122,7 +123,7 @@ const TimePickerInput: React.FC<TimePickerInputProps> = React.memo(
           textAlign="center"
           maxLength={5}
           accessibilityLabel="الوقت بنظام 12 ساعة"
-          accessibilityHint="أدخل الوقت بصيغة ساعتين ثم دقيقتين، مثل 05:30"
+          accessibilityHint="أدخل الوقت بصيغة ساعتين ثم دقيقتين، مثل ٠٥:٣٠"
         />
         <Pressable
           style={[
@@ -265,7 +266,7 @@ const NotificationRow: React.FC<NotificationRowProps> = React.memo(
         {timeMethod === 'habit' && ward && (
           <View style={styles.habitRow}>
             {suggestion ? (
-              <ChoicePill label={`استخدام وقت عادتي (${hhmm(suggestion.hour, suggestion.minute)})`}
+              <ChoicePill label={`استخدام وقت عادتي (${toArabicDigits(hhmm(suggestion.hour, suggestion.minute))})`}
                 onPress={() => handleTimeChange(suggestion.hour, suggestion.minute)} />
             ) : <Text style={styles.hint}>لا يوجد سجل استخدام بعد لهذا الورد</Text>}
           </View>
@@ -305,9 +306,9 @@ const FontPill = ({ size, currentSize, onPress }: { size: number, currentSize: n
   });
 
   return (
-    <Pressable style={styles.fontPillWrapper} onPress={onPress} accessibilityRole="button" accessibilityLabel={`حجم خط الأذكار ${size}`} accessibilityState={{ selected: isActive }}>
+    <Pressable style={styles.fontPillWrapper} onPress={onPress} accessibilityRole="button" accessibilityLabel={`حجم خط الأذكار ${toArabicDigits(size)}`} accessibilityState={{ selected: isActive }}>
       <Animated.View style={[styles.fontPill, animatedStyle, isActive && glows.primary, isActive && styles.androidGlowFix]}>
-        <Animated.Text style={[styles.fontPillText, textAnimatedStyle]}>{size}</Animated.Text>
+        <Animated.Text style={[styles.fontPillText, textAnimatedStyle]}>{toArabicDigits(size)}</Animated.Text>
       </Animated.View>
     </Pressable>
   );
@@ -334,7 +335,7 @@ const AlignmentPill = ({ title, isActive, onPress }: { title: string; isActive: 
   });
 
   return (
-    <Pressable style={styles.fontPillWrapper} onPress={onPress} accessibilityRole="button" accessibilityLabel={`المظهر ${title}`} accessibilityState={{ selected: isActive }}>
+    <Pressable style={styles.alignmentPillWrapper} onPress={onPress} accessibilityRole="button" accessibilityLabel={`المظهر ${title}`} accessibilityState={{ selected: isActive }}>
       <Animated.View style={[styles.fontPill, animatedStyle, isActive && glows.primary, isActive && styles.androidGlowFix]}>
         <Animated.Text style={[styles.fontPillText, textAnimatedStyle, styles.alignmentText]}>{title}</Animated.Text>
       </Animated.View>
@@ -422,7 +423,7 @@ const BackupCard = () => {
         تشمل النسخة: أذكارك المضافة والمعدلة والمحذوفة، المفضلة والترتيب المخصص، حجم الخط العام والمخصص لكل ذكر، المظهر، إظهار اختصار أذكار بعد السلام، نوافذ اللحظات والوضع الليلي، أوقات التذكيرات وتفعيلها ونوعها وحالة إيقافها المؤقت، تقدم اليوم، السلاسل وسجل الإكمال والإحصائيات، وسجل البحث، والمجموعات والفئات المخصصة.
       </Text>
       <Text style={styles.backupScope}>
-        لا تشمل الحساب أو كلمة المرور أو رموز الدخول أو صلاحية الإشعارات. الاستيراد من الإصدار 2 يستبدل البيانات المشمولة؛ الإصدار 1 يدمج أذكارك المضافة والمعدلة والمفضلة مع الحالية ولا يمس الإعدادات أو التقدم. استيراد نسخة قديمة لا تحتوي على حقل المجموعات المخصصة سيؤدي لمسح المجموعات والفئات المخصصة الحالية. تُصدَّر النسخة ملفاً باسم azkar-backup-YYYY-MM-DD.json تشاركه أو تحفظه حيث تشاء، وللاستيراد الصق محتوى الملف في الخانة أسفل.
+        لا تشمل الحساب أو كلمة المرور أو رموز الدخول أو صلاحية الإشعارات. الاستيراد من الإصدار ٢ يستبدل البيانات المشمولة؛ الإصدار ١ يدمج أذكارك المضافة والمعدلة والمفضلة مع الحالية ولا يمس الإعدادات أو التقدم. استيراد نسخة قديمة لا تحتوي على حقل المجموعات المخصصة سيؤدي لمسح المجموعات والفئات المخصصة الحالية. تُصدَّر النسخة ملفاً باسم ⁦azkar-backup-YYYY-MM-DD.json⁩ تشاركه أو تحفظه حيث تشاء، وللاستيراد الصق محتوى الملف في الخانة أسفل.
       </Text>
       <ChoicePill label={busy === 'export' ? 'جارٍ تجهيز النسخة…' : 'تصدير نسخة احتياطية'} disabled={busy !== null} onPress={exportBackup} />
       <TextInput multiline style={styles.importInput} accessibilityLabel="نص النسخة الاحتياطية للاستيراد" value={paste} editable={busy === null} onChangeText={text => { setPaste(text); setStatus(null); }}
@@ -638,7 +639,7 @@ const SettingsScreen = () => {
           ))}
         </View>
         <View style={[glassStyles.glassPanel, styles.sliderContainer]}>
-          <Text style={styles.sliderLabel}>تعديل دقيق ({athkarFontSize})</Text>
+          <Text style={styles.sliderLabel}>تعديل دقيق ({toArabicDigits(athkarFontSize)})</Text>
           <Slider style={styles.slider} minimumValue={16} maximumValue={60} step={1} value={athkarFontSize}
             onValueChange={setFontSize} minimumTrackTintColor={colors.primary} maximumTrackTintColor={colors.surfaceBorder}
             thumbTintColor={colors.textPrimary} />
@@ -701,11 +702,11 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   scrollContent: { padding: spacing.lg, paddingBottom: spacing.xl },
   sectionTitle: {
     fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm,
-    color: colors.textSecondary, textAlign: 'right', marginBottom: spacing.sm, marginTop: spacing.lg,
+    color: colors.textSecondary, textAlign: 'auto', writingDirection: 'rtl', marginBottom: spacing.sm, marginTop: spacing.lg,
   },
   cardLabel: {
     fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm,
-    color: colors.textSecondary, textAlign: 'right', marginBottom: spacing.sm, marginTop: spacing.lg,
+    color: colors.textSecondary, textAlign: 'auto', writingDirection: 'rtl', marginBottom: spacing.sm, marginTop: spacing.lg,
   },
   shortcutSetting: {
     minHeight: 72,
@@ -731,8 +732,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: typography.sizes.base,
     lineHeight: typography.sizes.base * typography.lineHeights.ui,
     color: colors.textPrimary,
-    textAlign: 'right',
-    writingDirection: 'rtl',
+    textAlign: 'auto', writingDirection: 'rtl',
   },
   shortcutSettingDescription: {
     marginTop: spacing.xs,
@@ -740,8 +740,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: typography.sizes.sm,
     lineHeight: typography.sizes.sm * typography.lineHeights.ui,
     color: colors.textSecondary,
-    textAlign: 'right',
-    writingDirection: 'rtl',
+    textAlign: 'auto', writingDirection: 'rtl',
   },
   shortcutSwitch: {
     minWidth: 51,
@@ -749,108 +748,109 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     alignSelf: 'center',
   },
   permissionWarning: {
-    fontFamily: typography.fonts.ui, fontSize: typography.sizes.xs, color: colors.dangerText, textAlign: 'right',
+    fontFamily: typography.fonts.ui, fontSize: typography.sizes.xs, color: colors.dangerText, textAlign: 'auto', writingDirection: 'rtl',
     lineHeight: typography.sizes.xs * typography.lineHeights.ui, marginBottom: spacing.sm,
   },
   windowEditor: { padding: spacing.md, gap: spacing.md },
-  windowRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-start', gap: spacing.sm },
-  windowLabel: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, textAlign: 'right' },
-  windowBound: { gap: spacing.xs },
-  methodRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: spacing.sm, marginVertical: spacing.md },
-  typeRow: { width: '100%', flexDirection: 'row-reverse', flexWrap: 'wrap', gap: spacing.sm },
-  choicePill: { borderWidth: 1, borderColor: colors.textSecondary, backgroundColor: colors.surface, borderRadius: radius.full,
+  windowRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'flex-start', gap: spacing.sm },
+  windowLabel: { width: '100%', fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, textAlign: 'auto', writingDirection: 'rtl' },
+  windowBound: { flex: 1, minWidth: 0, gap: spacing.xs },
+  methodRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginVertical: spacing.md },
+  typeRow: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  choicePill: { flexShrink: 1, maxWidth: '100%', borderWidth: 1, borderColor: colors.textSecondary, backgroundColor: colors.surface, borderRadius: radius.full,
     alignItems: 'center', justifyContent: 'center', minHeight: 48, minWidth: 48, paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
   selectedPill: { borderColor: colors.primary, backgroundColor: colors.primary },
   disabledPill: { opacity: 0.5 },
-  choiceText: { color: colors.textPrimary, fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm },
+  choiceText: { color: colors.textPrimary, fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, textAlign: 'center', flexShrink: 1 },
   selectedText: { color: colors.background },
-  habitRow: { width: '100%', flexDirection: 'row-reverse', flexWrap: 'wrap', gap: spacing.sm },
-  hint: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.xs, color: colors.textSecondary, textAlign: 'right' },
+  habitRow: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  hint: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.xs, color: colors.textSecondary, textAlign: 'auto', writingDirection: 'rtl' },
   backupCard: { padding: spacing.md, gap: spacing.sm },
   backupScope: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary,
-    textAlign: 'right', lineHeight: typography.sizes.sm * typography.lineHeights.ui },
-  importInput: { minHeight: 90, padding: spacing.sm, textAlignVertical: 'top', textAlign: 'right', color: colors.textPrimary,
+    textAlign: 'auto', writingDirection: 'rtl', lineHeight: typography.sizes.sm * 1.75 },
+  importInput: { minHeight: 90, padding: spacing.sm, textAlignVertical: 'top', textAlign: 'right' /* TextInput: فيزيائي، صحيح على الجهاز — لا يُقلب */, color: colors.textPrimary,
     fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, backgroundColor: colors.surfaceHighlight,
     borderColor: colors.surfaceBorder, borderWidth: 1, borderRadius: radius.md },
-  statusText: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.primary, textAlign: 'right' },
+  statusText: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.primary, textAlign: 'auto', writingDirection: 'rtl' },
   errorText: { color: colors.dangerText },
-  notificationRow: { flexDirection: 'row-reverse', justifyContent: 'flex-start', alignItems: 'center', padding: spacing.md,
+  notificationRow: { flexDirection: 'row', justifyContent: 'flex-start', alignItems: 'center', padding: spacing.md,
     marginBottom: spacing.sm, flexWrap: 'wrap', gap: spacing.sm },
-  rowTitleContainer: { flexDirection: 'row-reverse', alignItems: 'center', flexShrink: 1 },
+  rowTitleContainer: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: spacing.sm },
   rowTitle: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.base, color: colors.textPrimary,
-    textAlign: 'right', marginRight: spacing.sm, flexShrink: 1 },
-  rowControls: { flexDirection: 'row-reverse', alignItems: 'center', gap: spacing.sm },
-  switchControl: { marginLeft: spacing.sm },
-  timePickerContainer: { flexDirection: 'row-reverse', alignItems: 'center', flexWrap: 'wrap', gap: spacing.xs },
+    textAlign: 'auto', writingDirection: 'rtl', flexShrink: 1 },
+  rowControls: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', maxWidth: '100%', gap: spacing.sm },
+  switchControl: { flexShrink: 0 },
+  timePickerContainer: { flexDirection: 'row', alignItems: 'center', flexWrap: 'nowrap', maxWidth: '100%', gap: spacing.xs },
   timeInput: {
     fontFamily: typography.fonts.ui, fontSize: typography.sizes.base,
     color: colors.textPrimary, backgroundColor: colors.surfaceHighlight,
     borderWidth: 1, borderColor: colors.textSecondary,
     borderRadius: radius.sm, paddingVertical: spacing.xs, paddingHorizontal: spacing.sm,
-    textAlign: 'center', minWidth: 60, minHeight: 48,
+    textAlign: 'center', width: 76, minWidth: 64, flexShrink: 1, minHeight: 48,
   },
   timeInputDisabled: { opacity: 0.4 },
-  ampmButton: { justifyContent: 'center', alignItems: 'center', borderRadius: radius.sm, paddingHorizontal: spacing.sm,
+  ampmButton: { flexShrink: 0, justifyContent: 'center', alignItems: 'center', borderRadius: radius.sm, paddingHorizontal: spacing.sm,
     minWidth: 48, minHeight: 48, backgroundColor: colors.surfaceHighlight, borderWidth: 1, borderColor: colors.textSecondary },
   ampmButtonAm: { borderColor: colors.textSecondary },
   ampmButtonPm: { borderColor: colors.textSecondary },
   ampmButtonDisabled: { opacity: 0.4 },
   ampmText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.textPrimary },
-  fontSizeRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', justifyContent: 'center', gap: spacing.sm },
+  fontSizeRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: spacing.sm },
   alignmentRow: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: spacing.md, marginBottom: spacing.md },
+  alignmentPillWrapper: { flex: 1, minWidth: 96, minHeight: 48 },
   alignmentText: { fontSize: typography.sizes.sm },
-  fontPillWrapper: { flex: 1, minWidth: 48, minHeight: 48 },
+  fontPillWrapper: { flexGrow: 1, flexBasis: 60, maxWidth: 76, minWidth: 48, minHeight: 48 },
   fontPill: { minHeight: 48, borderRadius: radius.full, borderWidth: 1, borderColor: colors.textSecondary, justifyContent: 'center', alignItems: 'center', width: '100%', paddingVertical: spacing.xs },
   fontPillText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base },
   androidGlowFix: { borderWidth: 1.5, borderColor: colors.primary },
-  previewCard: { padding: spacing.lg, borderLeftWidth: 3, borderLeftColor: colors.primary },
+  previewCard: { padding: spacing.lg, borderStartWidth: 3, borderStartColor: colors.primary },
   previewText: {
     fontFamily: typography.fonts.athkar, color: colors.textPrimary,
     // المحاذاة الطبيعية (يمين للعربية) — 'right' يعكسها React Native على Android مع RTL فتظهر يساراً.
-    textAlign: 'right', writingDirection: 'rtl',
+    textAlign: 'auto', writingDirection: 'rtl',
   },
   restoreSection: { marginTop: spacing.xl, padding: spacing.md, borderColor: colors.dangerTextBorder },
-  restoreHeader: { flexDirection: 'row-reverse', alignItems: 'center', flexWrap: 'wrap', gap: spacing.xs, marginBottom: spacing.xs, justifyContent: 'flex-start' },
-  restoreSectionTitle: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.dangerText, textAlign: 'right' },
+  restoreHeader: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.xs, marginBottom: spacing.xs, justifyContent: 'flex-start' },
+  restoreSectionTitle: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.dangerText, textAlign: 'auto', writingDirection: 'rtl' },
   restoreCountText: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary,
-    textAlign: 'right', marginBottom: spacing.md },
-  restoreButton: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary,
+    textAlign: 'auto', writingDirection: 'rtl', marginBottom: spacing.md },
+  restoreButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, backgroundColor: colors.primary,
     minHeight: 48, minWidth: 48, borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
-  restoreButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.background, textAlign: 'right' },
+  restoreButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.background, textAlign: 'auto', writingDirection: 'rtl' },
   sliderContainer: { padding: spacing.md, marginBottom: spacing.md, alignItems: 'center' },
   slider: { width: '100%', height: 48 },
   sliderLabel: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary, marginBottom: spacing.sm },
   resetSection: { marginTop: spacing.xl, padding: spacing.md, borderColor: colors.dangerSoftBorder },
-  resetSectionTitle: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.danger, textAlign: 'right' },
-  resetButton: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', backgroundColor: colors.danger,
+  resetSectionTitle: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.danger, textAlign: 'auto', writingDirection: 'rtl' },
+  resetButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, backgroundColor: colors.danger,
     minHeight: 48, minWidth: 48, borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
-  resetButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.white, textAlign: 'right' },
+  resetButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.white, textAlign: 'auto', writingDirection: 'rtl' },
   accountCard: { padding: spacing.md, marginBottom: spacing.md },
   guestCard: { padding: spacing.md, marginBottom: spacing.md, borderColor: colors.secondarySoftBorder },
-  accountHeader: { flexDirection: 'row-reverse', alignItems: 'center', gap: spacing.md },
+  accountHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   avatarCircle: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.primarySurface, justifyContent: 'center', alignItems: 'center' },
   guestAvatar: { backgroundColor: colors.secondarySurface },
-  accountInfo: { flex: 1, alignItems: 'flex-start' },
-  usernameText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, textAlign: 'right', width: '100%' },
-  emailText: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary, textAlign: 'right', width: '100%', marginTop: 2 },
-  guestWarningText: { fontFamily: typography.fonts.ui, fontSize: 12, color: colors.textSecondary, textAlign: 'right', width: '100%', marginTop: 4, lineHeight: 16 },
-  badgeRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm },
-  badge: { flexDirection: 'row-reverse', alignItems: 'center', flexShrink: 1, borderWidth: 1, borderRadius: radius.full, paddingVertical: 2, paddingHorizontal: spacing.sm },
+  accountInfo: { flex: 1, minWidth: 0, alignItems: 'flex-start' },
+  usernameText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, textAlign: 'auto', writingDirection: 'rtl', width: '100%' },
+  emailText: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary, textAlign: 'auto', writingDirection: 'rtl', width: '100%', marginTop: 2 },
+  guestWarningText: { fontFamily: typography.fonts.ui, fontSize: 12, color: colors.textSecondary, textAlign: 'auto', writingDirection: 'rtl', width: '100%', marginTop: 4, lineHeight: 16 },
+  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm },
+  badge: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: spacing.xs, borderWidth: 1, borderRadius: radius.full, paddingVertical: 2, paddingHorizontal: spacing.sm },
   badgeBorder: { borderColor: colors.primarySoftBorder },
-  badgeIcon: { marginLeft: 4 },
-  accountButtonIcon: { marginLeft: 6 },
-  actionIcon: { marginLeft: spacing.sm },
+  badgeIcon: { flexShrink: 0 },
+  accountButtonIcon: { flexShrink: 0 },
+  actionIcon: { flexShrink: 0 },
   badgeText: { fontFamily: typography.fonts.ui, fontSize: 10, color: colors.primary, flexShrink: 1 },
   offlineText: { color: colors.secondary },
   syncRetryButton: { minHeight: 48, minWidth: 48, justifyContent: 'center', flexShrink: 1 },
-  syncRetryText: { fontFamily: typography.fonts.ui, fontSize: 12, lineHeight: 18, color: colors.dangerText, textAlign: 'right' },
-  logoutButton: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.dangerBorder,
+  syncRetryText: { fontFamily: typography.fonts.ui, fontSize: 12, lineHeight: 18, color: colors.dangerText, textAlign: 'auto', writingDirection: 'rtl' },
+  logoutButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, borderWidth: 1, borderColor: colors.dangerBorder,
     borderRadius: radius.md, minHeight: 48, paddingVertical: spacing.sm, marginTop: spacing.md, backgroundColor: colors.dangerSurface },
   pressed: { opacity: 0.85 },
   logoutPressed: { opacity: 0.8 },
   loading: { opacity: 0.6 },
   logoutButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.danger },
-  loginLinkButton: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary,
+  loginLinkButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, backgroundColor: colors.primary,
     minHeight: 48, minWidth: 48, borderRadius: radius.md, paddingVertical: spacing.sm, marginTop: spacing.md },
   loginLinkButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.background },
 });

@@ -15,6 +15,7 @@ import { useAppTheme } from '@/hooks/useAppTheme';
 import { useAuthStore } from '@/store/useAuthStore';
 import { supabase } from '@/utils/supabase';
 import { AUTH_REDIRECT_URL, arabicAuthErrorMessage } from '@/utils/authCallback';
+import { toArabicDigits } from '@/utils/arabicNumbers';
 
 const RESEND_COOLDOWN_SECONDS = 60;
 
@@ -114,7 +115,7 @@ const VerifyScreen = () => {
             ) : (
               <Text style={styles.btnSubmitText}>
                 {cooldown > 0
-                  ? `إعادة إرسال الرابط (${cooldown} ث)`
+                  ? `إعادة إرسال الرابط (${toArabicDigits(cooldown)} ث)`
                   : 'إعادة إرسال رابط التأكيد'}
               </Text>
             )}
@@ -183,7 +184,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     marginBottom: spacing.lg,
   },
   noteBox: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
     backgroundColor: colors.neutralSurfaceSoft,

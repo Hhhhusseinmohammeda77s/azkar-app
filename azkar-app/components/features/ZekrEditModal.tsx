@@ -168,11 +168,11 @@ export const ZekrEditModal: React.FC<ZekrEditModalProps> = (props) => {
               textAlign="center"
               placeholderTextColor={colors.textSecondary}
               accessibilityLabel="عدد التكرارات"
-              accessibilityHint="أدخل رقمًا صحيحًا بين 1 و 1000"
+              accessibilityHint="أدخل رقمًا صحيحًا بين ١ و ١٠٠٠"
             />
             {hasCountError && (
               <Text style={styles.countError} accessibilityLiveRegion="polite">
-                أدخل رقمًا صحيحًا بين 1 و 1000
+                أدخل رقمًا صحيحًا بين ١ و ١٠٠٠
               </Text>
             )}
 

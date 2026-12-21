@@ -99,7 +99,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     opacity: 0.7,
   },
   titleContainer: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
   },
@@ -113,7 +113,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     writingDirection: 'rtl',
   },
   statusContainer: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,

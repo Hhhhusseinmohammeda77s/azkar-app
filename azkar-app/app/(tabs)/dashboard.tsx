@@ -2,17 +2,19 @@
 // أرقام المواظبة مع مقامات محددة، والصباح والمساء منفصلان دائمًا.
 
 import React, { useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { spacing, radius, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useStreakStore, getTodayString } from '@/store/useStreakStore';
+import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { getCurrentMoment, useMomentClock } from '@/utils/moments';
 import { ProgressRing } from '@/components/ui/ProgressRing';
 import { useToast } from '@/components/ui/Toast';
 import { pluralize } from '@/utils/pluralize';
+import { formatArabicDay, formatArabicNumber, formatFractionArabic, formatPercentArabic, toArabicDigits } from '@/utils/arabicNumbers';
 
 const DAY_ABBREVIATIONS: Record<string, string> = {
   'الأحد': 'ح',
@@ -36,6 +38,11 @@ const getStreakMessage = (streak: number): string => {
 const DashboardScreen = () => {
   const { colors, glassStyles, createStyles, fontScale } = useAppTheme();
   const styles = createStyles(createScreenStyles);
+  const { width: windowWidth } = useWindowDimensions();
+  // كبسولة بعرض ~٤٦dp على الأقل كي تتسع «مكتمل» (٣٨٫٦dp مقاسة):
+  // سبع في صف لا تتسع إلا من ~٤٨٠dp، ودونها شبكة ٤+٣ مقصودة.
+  const weekGridStyle = fontScale > 1 ? styles.weekCapsuleLargeText
+    : windowWidth < 480 ? styles.weekCapsuleGrid : undefined;
   const router = useRouter();
   const { showToast } = useToast();
   const now = useMomentClock();
@@ -69,6 +76,10 @@ const DashboardScreen = () => {
   const getGraceStatus = useStreakStore((state) => state.getGraceStatus);
   const getYesterdayRepairStatus = useStreakStore((state) => state.getYesterdayRepairStatus);
   const repairYesterday = useStreakStore((state) => state.repairYesterday);
+  const graceNoticeFor = useStreakStore((state) => state.graceNoticeFor);
+  const dismissGraceNotice = useStreakStore((state) => state.dismissGraceNotice);
+  const dailyProgress = useTasbeehStore((state) => state.dailyProgress);
+  const lastResetDate = useTasbeehStore((state) => state.lastResetDate);
 
   const weeklyData = useMemo(() => getWeeklyData(), [completionHistory, getWeeklyData, today]);
   const monthly = useMemo(
@@ -79,11 +90,20 @@ const DashboardScreen = () => {
   const grace = useMemo(() => getGraceStatus(), [graceUsedDates, getGraceStatus, today]);
   const repair = useMemo(
     () => getYesterdayRepairStatus(),
-    [completionHistory, firstUseDate, repairedYesterdayDates, getYesterdayRepairStatus, today],
+    [completionHistory, firstUseDate, repairedYesterdayDates, graceUsedDates, getYesterdayRepairStatus, today],
   );
   const hasHistory = Object.values(completionHistory).some(
     (day) => day.morning || day.evening || day.sleep,
   );
+  // تقدّم جزئي اليوم (أذكار معدودة لم يكتمل وردها بعد) ليس «ابدأ أول ورد».
+  const hasTodayProgress = lastResetDate === today &&
+    Object.values(dailyProgress).some((count) => count > 0);
+  const todayRecord = completionHistory[today];
+  const todayDoneWards = [
+    todayRecord?.morning ? 'ورد الصباح' : null,
+    todayRecord?.evening ? 'ورد المساء' : null,
+    todayRecord?.sleep ? 'ورد النوم' : null,
+  ].filter(Boolean) as string[];
 
   const categoryBreakdown = useMemo(() => {
     const counts = { morning: 0, evening: 0, sleep: 0 };
@@ -101,14 +121,35 @@ const DashboardScreen = () => {
   }, [completionHistory, monthly.elapsedDays]);
 
   const handleRepair = useCallback(() => {
-    if (repairYesterday()) {
-      showToast({ message: 'سُجل الأمس يومًا مكتملًا.', variant: 'success' });
+    // إصلاح الأمس يكتب إتمامًا في السجل: تأكيد صريح قبل أي كتابة،
+    // ويُذكر ردّ يوم السماح إن كان مستهلَكًا عن أمس نفسه.
+    const message = 'سيُسجَّل وردا أمس (الصباح والمساء) مكتملَين في سجلك.'
+      + (repair.graceUsedForYesterday
+        ? ' ويوم السماح المستهلَك عن أمس سيُردّ إليك.'
+        : '');
+    const doRepair = () => {
+      if (repairYesterday()) {
+        showToast({
+          message: repair.graceUsedForYesterday
+            ? 'سُجل الأمس مكتملًا، ورُدّ يوم السماح.'
+            : 'سُجل الأمس يومًا مكتملًا.',
+          variant: 'success',
+        });
+      } else {
+        showToast({ message: 'تعذر إصلاح الأمس؛ راجع السبب الموضح.', variant: 'error' });
+      }
+    };
+    if (Platform.OS === 'web') {
+      if (window.confirm(message)) doRepair();
     } else {
-      showToast({ message: 'تعذر إصلاح الأمس؛ راجع السبب الموضح.', variant: 'error' });
+      Alert.alert('إصلاح الأمس؟', message, [
+        { text: 'إلغاء', style: 'cancel' },
+        { text: 'نعم، أصلح الأمس', onPress: doRepair },
+      ]);
     }
-  }, [repairYesterday, showToast]);
+  }, [repairYesterday, repair.graceUsedForYesterday, showToast]);
 
-  if (!hasHistory) {
+  if (!hasHistory && !hasTodayProgress) {
     return (
       <SafeAreaView style={styles.container} edges={['bottom']}>
         <View style={styles.emptyState}>
@@ -138,56 +179,95 @@ const DashboardScreen = () => {
           <Text style={styles.headerSubtitle}>أرقام هادئة تشرح نفسها، بلا لوم ولا مقارنة.</Text>
         </View>
 
+        {(todayDoneWards.length > 0 || hasTodayProgress) && (
+          <View style={[styles.sectionCard, glassStyles.glassPanelLg]}>
+            <Text style={styles.sectionTitle}>اليوم</Text>
+            <Text style={styles.description}>
+              {todayDoneWards.length > 0
+                ? `أتممت اليوم: ${todayDoneWards.join('، ')}. تقبّل الله منك.`
+                : 'بدأت ورد اليوم وتقدّمك محفوظ — أكمله متى شئت.'}
+            </Text>
+            <Text style={styles.description}>
+              ورد النوم داخل حساب اليوم ومؤشر الاستمرار، واليوم المكتمل للسلسلة هو الصباح + المساء.
+            </Text>
+          </View>
+        )}
+
+        {graceNoticeFor && (
+          <View style={[styles.sectionCard, glassStyles.glassPanelLg]} accessibilityRole="summary">
+            <Text style={styles.sectionTitle}>حُمِيت سلسلتك بيوم السماح</Text>
+            <Text style={styles.description}>
+              استُخدم يوم سماح عن يوم {formatArabicDay(graceNoticeFor)} حتى لا تنكسر سلسلتك، ولم يُحسب يومًا مكتملًا.
+            </Text>
+            <Pressable
+              onPress={dismissGraceNotice}
+              accessibilityRole="button"
+              accessibilityLabel="فهمت، إخفاء إعلان يوم السماح"
+              style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
+            >
+              <Text style={styles.secondaryButtonText}>فهمت</Text>
+            </Pressable>
+          </View>
+        )}
+
         <View style={[styles.heroCard, glassStyles.glassPanelLg]}>
           <View style={styles.heroContent}>
             <View style={styles.heroTextContainer}>
               <Text style={styles.sectionTitle}>معدل هذا الشهر</Text>
-              <Text style={styles.rateFraction}>{monthly.completedDays} / {monthly.elapsedDays}</Text>
+              <Text style={styles.rateFraction}>{formatFractionArabic(monthly.completedDays, monthly.elapsedDays)}</Text>
               <Text style={styles.description}>
                 {pluralize(monthly.completedDays, dayForms)} مكتملة من أصل {pluralize(monthly.elapsedDays, dayForms)} منقضية منذ أول استخدام أو بداية الشهر، أيهما أحدث.
               </Text>
               <Text style={styles.description}>اليوم المكتمل = ورد الصباح + ورد المساء.</Text>
+              {monthly.completedDays === 0 &&
+                categoryBreakdown.morning + categoryBreakdown.evening + categoryBreakdown.sleep > 0 && (
+                <Text style={styles.description}>
+                  أوراد أتممتها هذا الشهر حتى الآن: {formatArabicNumber(
+                    categoryBreakdown.morning + categoryBreakdown.evening + categoryBreakdown.sleep,
+                  )} — كل ورد محسوب، ولو لم يكتمل يوم بعد.
+                </Text>
+              )}
             </View>
-            <ProgressRing progress={monthly.rate / 100} size={85} strokeWidth={7} />
+            <ProgressRing progress={monthly.rate / 100} size={80} strokeWidth={7} />
           </View>
         </View>
 
         <View style={styles.statsRow}>
-          <View style={[styles.statCard, glassStyles.glassPanel]}>
+          <View style={[styles.statCard, fontScale > 1.15 && styles.statCardLargeText, glassStyles.glassPanel]}>
             <Text style={styles.statNumber}>{pluralize(currentStreak, dayForms)}</Text>
             <Text style={styles.statLabel}>السلسلة الحالية</Text>
             <Text style={styles.statDefinition}>أيام مكتملة متتالية، وقد يحميها يوم السماح.</Text>
           </View>
-          <View style={[styles.statCard, glassStyles.glassPanel]}>
+          <View style={[styles.statCard, fontScale > 1.15 && styles.statCardLargeText, glassStyles.glassPanel]}>
             <Text style={styles.statNumber}>{pluralize(longestStreak, dayForms)}</Text>
             <Text style={styles.statLabel}>أطول سلسلة</Text>
             <Text style={styles.statDefinition}>أطول عدد متتالٍ سجلته.</Text>
           </View>
-          <View style={[styles.statCard, glassStyles.glassPanel]}>
-            <Text style={styles.statNumber}>{totalAthkarCount}</Text>
+          <View style={[styles.statCard, fontScale > 1.15 && styles.statCardLargeText, glassStyles.glassPanel]}>
+            <Text style={styles.statNumber}>{formatArabicNumber(totalAthkarCount)}</Text>
             <Text style={styles.statLabel}>عدّات الأذكار</Text>
             <Text style={styles.statDefinition}>مجموع النقرات المسجلة، لا عدد الأيام.</Text>
           </View>
         </View>
 
         <View style={[styles.sectionCard, glassStyles.glassPanelLg]}>
-          <Text style={styles.sectionTitle}>مؤشر الاستمرار: {strength}%</Text>
+          <Text style={styles.sectionTitle}>مؤشر الاستمرار: {formatPercentArabic(strength)}</Text>
           <Text style={styles.description}>
-            يقيس انتظام آخر 28 يومًا بطريقة تراكمية؛ اليوم الفائت يخفض المؤشر ولا يصفّره.
+            نسبة مواظبتك في آخر ٢٨ يومًا: الصباح والمساء نصف لكلٍّ، والنوم ربع إضافي بسقف يوم كامل، فتصل إلى ١٠٠٪ بالمواظبة الكاملة. اليوم الجاري لا يخفضه قبل اكتماله.
           </Text>
         </View>
 
         <View style={[styles.sectionCard, glassStyles.glassPanelLg]}>
-          <Text style={styles.sectionTitle}>نشاط آخر 7 أيام</Text>
+          <Text style={styles.sectionTitle}>نشاط آخر ٧ أيام</Text>
           <View style={styles.weekCapsuleRow}>
             {weeklyData.map((day) => (
               <View
                 key={day.date}
                 accessible={true}
-                accessibilityLabel={`${day.dayLabel}: ${day.status === 'complete' ? 'مكتمل' : day.status === 'partial' ? 'جزئي' : 'لم يكتمل'}؛ الصباح ${day.morning ? 'مكتمل' : 'لم يكتمل'}، المساء ${day.evening ? 'مكتمل' : 'لم يكتمل'}`}
+                accessibilityLabel={`${day.dayLabel}: ${day.status === 'complete' ? 'مكتمل' : day.status === 'partial' ? 'جزئي' : 'لم يكتمل'}؛ الصباح ${day.morning ? 'مكتمل' : 'لم يكتمل'}، المساء ${day.evening ? 'مكتمل' : 'لم يكتمل'}، النوم ${day.sleep ? 'مكتمل' : 'لم يكتمل'}`}
                 style={[
                   styles.weekCapsule,
-                  fontScale > 1 && styles.weekCapsuleLargeText,
+                  weekGridStyle,
                   day.completed ? styles.weekCapsuleCompleted : styles.weekCapsuleEmpty,
                   day.date === today && styles.weekCapsuleToday,
                 ]}
@@ -212,10 +292,18 @@ const DashboardScreen = () => {
                       <Text style={styles.wardStatus}>—</Text>
                     )}
                   </View>
-                  <Text style={styles.wardStatus}>·</Text>
                   <View style={styles.wardStatusItem}>
                     <Text style={styles.wardStatus}>م</Text>
                     {day.evening ? (
+                      <Ionicons accessible={false} name="checkmark" size={13} color={colors.primary} />
+                    ) : (
+                      <Text style={styles.wardStatus}>—</Text>
+                    )}
+                  </View>
+                  <View style={styles.wardStatusItem}>
+                    {/* هلال لا «ن»: اختصار الإثنين «ن» في الكبسولة نفسها */}
+                    <Ionicons accessible={false} name="moon-outline" size={13} color={colors.textSecondary} />
+                    {day.sleep ? (
                       <Ionicons accessible={false} name="checkmark" size={13} color={colors.primary} />
                     ) : (
                       <Text style={styles.wardStatus}>—</Text>
@@ -226,7 +314,7 @@ const DashboardScreen = () => {
             ))}
           </View>
           <Text style={styles.description}>
-            «جزئي» يعني إتمام الصباح أو المساء فقط. ص = الصباح، م = المساء.
+            «جزئي» يعني إتمام ورد واحد على الأقل دون اليوم الكامل. ص = الصباح، م = المساء، وأيقونة الهلال = النوم.
           </Text>
         </View>
 
@@ -284,7 +372,7 @@ const DashboardScreen = () => {
               <View style={styles.breakdownHeader}>
                 <Text style={styles.breakdownLabel}>{label}</Text>
                 <Text style={styles.breakdownCount}>
-                  {pluralize(categoryBreakdown[key], dayForms)} / {pluralize(monthly.elapsedDays, dayForms)}
+                  {pluralize(categoryBreakdown[key], dayForms)} من أصل {pluralize(monthly.elapsedDays, dayForms)}
                 </Text>
               </View>
               <Text style={styles.description}>
@@ -308,7 +396,7 @@ export default DashboardScreen;
 const createScreenStyles = (colors: Colors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   scrollContent: { padding: spacing.lg, paddingBottom: spacing.xl },
-  header: { alignItems: 'flex-end', marginBottom: spacing.lg },
+  header: { alignItems: 'flex-start', marginBottom: spacing.lg },
   headerTitle: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.xl,
@@ -323,16 +411,20 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     marginTop: spacing.xs,
   },
   heroCard: { padding: spacing.md, marginBottom: spacing.md },
-  heroContent: { flexDirection: 'row-reverse', alignItems: 'center', flexWrap: 'wrap', gap: spacing.md },
-  heroTextContainer: { flex: 1, minWidth: 160, alignItems: 'flex-end' },
+  heroContent: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.md },
+  heroTextContainer: { flex: 1, minWidth: 0, flexShrink: 1, alignItems: 'flex-start' },
   rateFraction: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.lg,
     color: colors.textPrimary,
-    textAlign: 'left',
+    textAlign: 'auto',
+    writingDirection: 'rtl',
   },
-  statsRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
-  statCard: { flexGrow: 1, flexBasis: '30%', alignItems: 'center', padding: spacing.sm },
+  statsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
+  // أساس ٩٠: ثلاث بطاقات في صف عند ٣٦٠dp (٣×٩٠+فجوتان=٢٨٦ ≤ ٣١٢)
+  // وتلتف ٢+١ عند ٣٢٠dp فقط، لا عند عرض الهاتف الطبيعي.
+  statCard: { flexGrow: 1, flexBasis: 90, minWidth: 0, alignItems: 'center', padding: spacing.sm },
+  statCardLargeText: { flexBasis: '45%' },
   statNumber: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
@@ -370,12 +462,12 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     textAlign: 'auto',
     marginBottom: spacing.xs,
   },
-  weekCapsuleRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: spacing.xs, marginBottom: spacing.sm },
+  weekCapsuleRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-start', gap: spacing.xs, rowGap: spacing.sm, marginBottom: spacing.sm },
   weekCapsule: {
-    flexGrow: 1,
-    flexBasis: 40,
-    minHeight: 94,
-    marginHorizontal: 2,
+    flex: 1,
+    minWidth: 0,
+    minHeight: 136,
+    paddingHorizontal: spacing.xs,
     borderRadius: radius.md,
     borderWidth: 1,
     alignItems: 'center',
@@ -384,24 +476,27 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     paddingVertical: spacing.xs,
   },
   weekCapsuleCompleted: { backgroundColor: colors.primarySurfaceSoft, borderColor: colors.primary },
-  weekCapsuleLargeText: { flexBasis: '45%', marginHorizontal: 0 },
+  // شبكة ٤ أعمدة: الصف الثاني ٣ كبسولات بعرض أعمدة الأول نفسه (سقف عرض)
+  // لا تتمدد لملء الصف، فلا قصّ لـ«مكتمل» ولا صف أخير مشوّه.
+  weekCapsuleGrid: { flexBasis: '23%', flexGrow: 1, maxWidth: '23.8%' },
+  weekCapsuleLargeText: { flexBasis: '30%', flexGrow: 1, maxWidth: '31.5%' },
   weekCapsuleEmpty: { backgroundColor: colors.neutralSurfaceSoft, borderColor: colors.surfaceBorder },
   weekCapsuleToday: { borderColor: colors.secondary },
   weekCapsuleDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.surfaceHighlight },
   weekCapsuleLabel: { fontFamily: typography.fonts.uiBold, fontSize: 13, color: colors.textPrimary },
-  dayStatus: { fontFamily: typography.fonts.ui, fontSize: 13, color: colors.textSecondary },
-  wardStatusRow: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  wardStatusItem: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 18 },
-  wardStatus: { fontFamily: typography.fonts.ui, fontSize: 13, color: colors.textSecondary },
+  dayStatus: { fontFamily: typography.fonts.ui, fontSize: 13, lineHeight: 19, color: colors.textSecondary, textAlign: 'center' },
+  wardStatusRow: { flexDirection: 'column', alignItems: 'center', width: '100%', gap: 2 },
+  wardStatusItem: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, minHeight: 18, maxWidth: '100%' },
+  wardStatus: { fontFamily: typography.fonts.ui, fontSize: 13, color: colors.textSecondary, flexShrink: 1 },
   weeklyStatsCard: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
     padding: spacing.md,
     marginBottom: spacing.md,
     gap: spacing.md,
     minHeight: 64,
   },
-  weeklyStatsTextContainer: { flex: 1, alignItems: 'flex-end' },
+  weeklyStatsTextContainer: { flex: 1, minWidth: 0, alignItems: 'flex-start' },
   weeklyStatsTitle: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
@@ -421,9 +516,9 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     marginBottom: spacing.xs,
   },
   breakdownItem: { marginBottom: spacing.md },
-  breakdownHeader: { flexDirection: 'row-reverse', flexWrap: 'wrap', justifyContent: 'space-between', gap: spacing.sm },
+  breakdownHeader: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: spacing.sm },
   breakdownLabel: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, flexShrink: 1 },
-  breakdownCount: { fontFamily: typography.fonts.ui, fontSize: 13, color: colors.textSecondary, textAlign: 'left' },
+  breakdownCount: { fontFamily: typography.fonts.ui, fontSize: 13, color: colors.textSecondary, textAlign: 'auto', writingDirection: 'rtl', flexShrink: 1 },
   motivationCard: { padding: spacing.md, alignItems: 'center', gap: spacing.sm },
   motivationText: {
     fontFamily: typography.fonts.ui,
@@ -454,6 +549,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   pressed: { opacity: 0.7 },
   emptyState: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: spacing.xl, gap: spacing.md },
   emptyTitle: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.xl, color: colors.textPrimary },
+  emptyWeeklyButton: { minWidth: 180, paddingHorizontal: spacing.lg },
   emptyText: {
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.base,

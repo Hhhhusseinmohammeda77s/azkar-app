@@ -18,6 +18,7 @@ import { useAppTheme } from '@/hooks/useAppTheme';
 import { useAuthStore } from '@/store/useAuthStore';
 import { AUTH_REDIRECT_URL, arabicAuthErrorMessage, isUnconfirmedEmailError } from '@/utils/authCallback';
 import { supabase } from '@/utils/supabase';
+import { toArabicDigits } from '@/utils/arabicNumbers';
 
 const RESEND_COOLDOWN_SECONDS = 60;
 
@@ -149,8 +150,27 @@ const LoginScreen = () => {
           <View style={styles.logoCircle}>
             <Ionicons accessible={false} name="shield-checkmark" size={32} color={colors.primary} />
           </View>
-          <Text style={styles.title}>تسجيل الدخول</Text>
-          <Text style={styles.subtitle}>احفظ أذكارك وسلسلتك السحابية بأمان تام</Text>
+          <Text style={styles.title}>أذكار المسلم</Text>
+          <Text style={styles.subtitle}>وردك اليومي بهدوء — الحساب اختياري لحفظ تقدّمك سحابيًا</Text>
+        </Animated.View>
+
+        {/* البدء بلا حساب أولًا وبوضوح: الذكر قبل الحساب، لا سطر خجول في القاع */}
+        <Animated.View entering={reduceMotion ? undefined : FadeInDown.delay(150).springify().damping(15)}>
+          <Pressable
+            style={({ pressed }) => [styles.btnGuest, pressed && { opacity: 0.9 }]}
+            onPress={skip}
+            disabled={loading || resetLoading}
+            accessibilityRole="button"
+            accessibilityLabel="ابدأ بدون حساب"
+            accessibilityHint="يفتح التطبيق فورًا، وتُحفظ أذكارك على هذا الجهاز"
+          >
+            <Text style={styles.btnGuestText}>ابدأ بدون حساب</Text>
+            <Ionicons accessible={false} name="arrow-back" size={20} color={colors.onAccent} />
+          </Pressable>
+          <Text style={styles.guestNote}>
+            تُحفظ أذكارك وتقدّمك على هذا الجهاز، ويمكنك إنشاء حساب لاحقًا متى شئت.
+          </Text>
+          <Text style={styles.dividerText}>أو سجّل الدخول لحفظ تقدّمك سحابيًا</Text>
         </Animated.View>
 
         <Animated.View
@@ -181,7 +201,7 @@ const LoginScreen = () => {
               ) : (
                 <Text style={styles.forgotPasswordText}>
                   {cooldown > 0
-                    ? `إعادة إرسال الرابط (${cooldown} ث)`
+                    ? `إعادة إرسال الرابط (${toArabicDigits(cooldown)} ث)`
                     : 'إعادة إرسال رابط التأكيد'}
                 </Text>
               )}
@@ -194,7 +214,7 @@ const LoginScreen = () => {
             <Ionicons accessible={false} name="mail-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
             <TextInput
               style={styles.input}
-              placeholder="أدخل بريدك الإلكتروني أو اسم المستخدم"
+              placeholder="البريد أو اسم المستخدم"
               placeholderTextColor={colors.textSecondary}
               value={emailOrUser}
               onChangeText={setEmailOrUser}
@@ -224,7 +244,7 @@ const LoginScreen = () => {
             </Pressable>
             <TextInput
               style={styles.input}
-              placeholder="أدخل كلمة المرور الخاصة بك"
+              placeholder="كلمة المرور"
               placeholderTextColor={colors.textSecondary}
               value={password}
               onChangeText={setPassword}
@@ -280,8 +300,6 @@ const LoginScreen = () => {
           entering={reduceMotion ? undefined : FadeInDown.delay(300).springify().damping(15)}
           style={styles.actionsContainer}
         >
-          <Text style={styles.dividerText}>أو</Text>
-
           {/* زر تسجيل الدخول بجوجل */}
           <Pressable
             style={({ pressed }) => [
@@ -302,19 +320,6 @@ const LoginScreen = () => {
               </>
             )}
           </Pressable>
-
-          {/* زر التخطي */}
-          <Pressable
-            style={({ pressed }) => [
-              styles.btnSkip,
-              pressed && { opacity: 0.8 },
-            ]}
-            onPress={skip}
-            disabled={loading || resetLoading}
-          >
-            <Text style={styles.btnSkipText}>تخطي، واستخدام التطبيق بدون حساب</Text>
-            <Ionicons accessible={false} name="arrow-back" size={16} color={colors.textSecondary} />
-          </Pressable>
         </Animated.View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -331,13 +336,13 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     paddingHorizontal: spacing.lg,
-    paddingTop: 40,
+    paddingTop: spacing.lg,
     paddingBottom: spacing.xl,
     justifyContent: 'center',
   },
   headerContainer: {
     alignItems: 'center',
-    marginBottom: spacing.xl,
+    marginBottom: spacing.lg,
   },
   logoCircle: {
     width: 64,
@@ -368,11 +373,11 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
 
   // ─── Form Card ──────────────────────────────────────────────
   formCard: {
-    padding: spacing.lg,
+    padding: spacing.md,
     marginBottom: spacing.lg,
   },
   errorContainer: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     backgroundColor: colors.dangerSurface,
@@ -410,26 +415,28 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.surfaceBorder,
     borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: spacing.sm,
+    gap: spacing.xs,
+    overflow: 'hidden',
     marginBottom: spacing.md,
     minHeight: 48,
   },
   inputIcon: {
-    marginLeft: spacing.xs,
+    flexShrink: 0,
   },
   eyeIcon: {
-    marginRight: 0,
+    flexShrink: 0,
   },
   visibilityButton: {
     width: 48,
     height: 48,
+    flexShrink: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    marginLeft: -spacing.sm,
-    marginRight: -spacing.sm,
   },
   input: {
     flex: 1,
+    minWidth: 0,
     paddingVertical: spacing.xs,
     color: colors.textPrimary,
     fontFamily: typography.fonts.ui,
@@ -457,13 +464,14 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   forgotPasswordButton: {
     alignSelf: 'flex-start',
+    marginTop: -spacing.sm,
     minHeight: 48,
     minWidth: 48,
     justifyContent: 'center',
   },
   forgotPasswordText: {
-    fontFamily: typography.fonts.ui,
-    fontSize: typography.sizes.xs,
+    fontFamily: typography.fonts.uiBold,
+    fontSize: typography.sizes.sm,
     color: colors.primary,
     textAlign: 'auto',
   },
@@ -493,9 +501,11 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.ui,
     fontSize: 12,
     color: colors.textSecondary,
+    textAlign: 'center',
+    marginBottom: spacing.md,
   },
   btnGoogle: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
@@ -509,17 +519,28 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: 13,
     color: colors.textPrimary,
   },
-  btnSkip: {
-    flexDirection: 'row-reverse',
+  btnGuest: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.xs,
-    minHeight: 48,
-    minWidth: 48,
+    gap: spacing.sm,
+    minHeight: 56,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    backgroundColor: colors.primary,
+    marginBottom: spacing.sm,
   },
-  btnSkipText: {
+  btnGuestText: {
     fontFamily: typography.fonts.uiBold,
-    fontSize: 13,
+    fontSize: typography.sizes.lg,
+    color: colors.onAccent,
+  },
+  guestNote: {
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.sm,
+    lineHeight: 20,
     color: colors.textSecondary,
+    textAlign: 'center',
+    marginBottom: spacing.md,
   },
 });

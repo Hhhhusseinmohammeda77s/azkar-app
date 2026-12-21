@@ -62,7 +62,7 @@ export default function ResetPasswordScreen() {
       return;
     }
     if (password.length < 6) {
-      setMessage('كلمة المرور يجب أن لا تقل عن 6 أحرف');
+      setMessage('كلمة المرور يجب أن لا تقل عن ستة أحرف');
       return;
     }
     if (password !== confirmation) {
@@ -122,7 +122,7 @@ export default function ResetPasswordScreen() {
                 secureTextEntry
                 autoCapitalize="none"
                 autoCorrect={false}
-                placeholder="6 أحرف على الأقل"
+                placeholder="ستة أحرف على الأقل"
                 placeholderTextColor={colors.textSecondary}
               />
               <Text style={styles.label}>تأكيد كلمة المرور</Text>

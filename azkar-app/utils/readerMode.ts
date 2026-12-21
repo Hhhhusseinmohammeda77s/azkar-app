@@ -1,5 +1,6 @@
 // utils/readerMode.ts — عقد الواجهات الثلاث المشترك + منطق نقي قابل للاختبار
 // (عدّ/إيصال تراجع، مرساة بتاريخ، حماية سبحة، جلسة مالك، تنقية حالة محفوظة)
+import { toArabicDigits } from './arabicNumbers.ts';
 export type ReaderMode = 'safha' | 'mihrab' | 'sabha';
 
 export interface ReadingAnchor {
@@ -21,13 +22,34 @@ export const READER_MODES: readonly {
   { id: 'sabha', name: 'السُّبحة', behavior: 'المس الشاشة للعدّ في التكرار القصير، والنص الطويل محمي', icon: 'hand-left-outline' },
 ];
 
-/** نوع الورد: الصباح/المساء/النوم/بعد الصلاة مفاتيح مستقلة، وما عداها لكل فئة. */
+/**
+ * نوع الورد: الصباح والمساء يتشاركان مفتاحًا واحدًا (ward:daily) فالواجهة
+ * المفضلة في الصباح هي نفسها في المساء — طلب صريح من شخصية الأم؛ النوم
+ * وبعد الصلاة مستقلان، وما عداها لكل فئة.
+ */
 export const wardKeyForCategory = (category: string): string => {
-  if (category === 'أذكار الصباح') return 'ward:morning';
-  if (category === 'أذكار المساء') return 'ward:evening';
+  if (category === 'أذكار الصباح' || category === 'أذكار المساء') return 'ward:daily';
   if (category === 'أذكار النوم') return 'ward:sleep';
   if (category.includes('بعد السلام') || category.includes('بعد الصلاة')) return 'ward:postPrayer';
   return `category:${category}`;
+};
+
+/**
+ * حلّ الوضع المحفوظ لفئة: المفتاح الحالي أولًا، ثم مفاتيح الصباح/المساء
+ * القديمة (قبل التوحيد) حتى لا يفقد مستخدم قديم واجهته المفضلة؛ عند
+ * اختلاف القديمين يفوز الصباح لأنه أول وردَي اليوم.
+ */
+export const resolveReaderMode = (
+  modeByWard: Record<string, ReaderMode>,
+  category: string,
+): ReaderMode => {
+  const current = modeByWard[wardKeyForCategory(category)];
+  if (isReaderMode(current)) return current;
+  if (category === 'أذكار الصباح' || category === 'أذكار المساء') {
+    const legacy = modeByWard['ward:morning'] ?? modeByWard['ward:evening'];
+    if (isReaderMode(legacy)) return legacy;
+  }
+  return 'safha';
 };
 
 /** ورد السلسلة المقابل للفئة إن وجد. */
@@ -38,9 +60,7 @@ export const streakWardForCategory = (
     : category === 'أذكار المساء' ? 'evening'
       : category === 'أذكار النوم' ? 'sleep' : null;
 
-const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
-export const toArabicDigits = (value: number): string =>
-  String(value).replace(/\d/g, (d) => ARABIC_DIGITS[Number(d)]!);
+export { toArabicDigits };
 
 /** صيغة عدّ غير ملتبسة بصرياً في RTL: «٢ من ٣» بدل كسر قد يُقرأ معكوساً. */
 export const formatCountArabic = (current: number, target: number, known: boolean): string =>
@@ -227,10 +247,80 @@ export const resolveStartIndex = (input: {
 };
 
 /**
+ * هبوط تبديل الواجهة: إن كان الذكر النشط مكتملًا يهبط التبديل على أول
+ * غير مكتمل بعده (لا على المكتمل نفسه فيلزم «التالي» يدويًا)، ويلتف
+ * لأول غير مكتمل إن لم يوجد بعده؛ النشط غير المكتمل يبقى كما هو،
+ * والورد كله مكتمل يبقى على النشط (لحظة الإتمام/المراجعة).
+ */
+export const indexAfterModeSwitch = (input: {
+  ids: readonly string[];
+  targets: readonly number[];
+  progress: Record<string, number>;
+  currentIndex: number;
+}): number => {
+  const { ids, targets, progress } = input;
+  if (ids.length === 0) return 0;
+  const current = clampIndex(input.currentIndex, ids.length);
+  const incomplete = (i: number) => (progress[ids[i]!] ?? 0) < (targets[i] ?? 1);
+  if (incomplete(current)) return current;
+  for (let i = current + 1; i < ids.length; i++) if (incomplete(i)) return i;
+  for (let i = 0; i < current; i++) if (incomplete(i)) return i;
+  return current;
+};
+
+/**
+ * إزاحة تمرير دقيقة لبطاقة الصفحة من ارتفاعات مقاسة فعلًا: قمة البطاقة
+ * ناقص حشوة علوية للتنفس. يعيد null إن نقص قياس أي بطاقة سابقة، فلا
+ * يُخمَّن موضع ذكر بحث مقصوص الرأس (نجمة البطاقة التالية ظاهرة وحدها).
+ */
+export const pageScrollOffsetForIndex = (
+  measuredHeights: readonly (number | undefined)[],
+  index: number,
+  paddingTop: number,
+  gap: number,
+): number | null => {
+  if (!Number.isInteger(index) || index < 0) return null;
+  if (!Number.isFinite(paddingTop) || !Number.isFinite(gap)) return null;
+  let top = paddingTop;
+  for (let i = 0; i < index; i++) {
+    const height = measuredHeights[i];
+    if (typeof height !== 'number' || !Number.isFinite(height) || height <= 0) return null;
+    top += height + gap;
+  }
+  return Math.max(0, top - paddingTop);
+};
+
+/**
  * عتبة ظهور بطاقة الصفحة كنسبة من منطقة العرض لا من البطاقة:
  * بطاقة أطول من الشاشة تغطي المنطقة كلها فتصبح نشطة، وشريحة عابرة
  * أعلى الشاشة لا تخطف النشاط من الذكر المقروء فعلاً.
  */
+/**
+ * تصحيح هبوط بحث من قياس فعلي بعد الرسم: موضع رأس البطاقة المرسومة
+ * فعلًا في النافذة مقابل قمة منفذ القائمة. لا يحتاج قياس السابقات،
+ * فيعمل لهدف عميق لم تُرسم وسائطه، ويُكرَّر حتى تستقر قراءات متتالية
+ * (خط يُحمَّل/حدّ تمييز يغيّر الارتفاع بعد أول قياس). settled حين رأس
+ * البطاقة عند الفجوة المطلوبة ضمن تسامح ٢dp؛ وإلا الإزاحة المصححة.
+ */
+export const PAGE_LANDING_TOLERANCE_DP = 2;
+export const PAGE_LANDING_STABLE_READINGS = 3;
+export const PAGE_LANDING_MAX_ATTEMPTS = 40;
+
+export const pageLandingCorrection = (input: {
+  cardTop: number;
+  viewportTop: number;
+  currentOffset: number;
+  desiredGap: number;
+}): { settled: boolean; offset: number } | null => {
+  const { cardTop, viewportTop, currentOffset, desiredGap } = input;
+  if (![cardTop, viewportTop, currentOffset, desiredGap].every(Number.isFinite)) return null;
+  const delta = cardTop - viewportTop - desiredGap;
+  if (Math.abs(delta) <= PAGE_LANDING_TOLERANCE_DP) {
+    return { settled: true, offset: currentOffset };
+  }
+  return { settled: false, offset: Math.max(0, currentOffset + delta) };
+};
+
 export const VIEW_AREA_COVERAGE_THRESHOLD = 10;
 
 export const isCardViewable = (visibleHeight: number, viewportHeight: number): boolean =>

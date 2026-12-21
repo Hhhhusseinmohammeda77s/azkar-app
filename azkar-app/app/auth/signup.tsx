@@ -38,12 +38,12 @@ const SignupScreen = () => {
     }
 
     if (username.trim().length < 3) {
-      setErrorMsg('اسم المستخدم يجب أن يكون 3 أحرف على الأقل');
+      setErrorMsg('اسم المستخدم يجب أن يكون ثلاثة أحرف على الأقل');
       return;
     }
 
     if (password.length < 6) {
-      setErrorMsg('كلمة المرور يجب أن لا تقل عن 6 أحرف');
+      setErrorMsg('كلمة المرور يجب أن لا تقل عن ستة أحرف');
       return;
     }
 
@@ -92,15 +92,17 @@ const SignupScreen = () => {
             <Ionicons accessible={false} name="person-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
             <TextInput
               style={styles.input}
-              placeholder="اختر اسم مستخدم مميز"
+              placeholder="اسم المستخدم"
               placeholderTextColor={colors.textSecondary}
               value={username}
               onChangeText={setUsername}
               autoCapitalize="none"
               autoCorrect={false}
               accessibilityLabel="اسم المستخدم"
+              accessibilityHint="ثلاثة أحرف على الأقل"
             />
           </View>
+          <Text style={styles.fieldHint}>ثلاثة أحرف على الأقل</Text>
 
           {/* البريد الإلكتروني */}
           <Text style={styles.inputLabel}>البريد الإلكتروني</Text>
@@ -108,7 +110,7 @@ const SignupScreen = () => {
             <Ionicons accessible={false} name="mail-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
             <TextInput
               style={styles.input}
-              placeholder="أدخل بريدك الإلكتروني الفعلي"
+              placeholder="البريد الإلكتروني"
               placeholderTextColor={colors.textSecondary}
               value={email}
               onChangeText={setEmail}
@@ -138,7 +140,7 @@ const SignupScreen = () => {
             </Pressable>
             <TextInput
               style={styles.input}
-              placeholder="اختر كلمة مرور قوية"
+              placeholder="كلمة المرور"
               placeholderTextColor={colors.textSecondary}
               value={password}
               onChangeText={setPassword}
@@ -150,6 +152,7 @@ const SignupScreen = () => {
             />
             <Ionicons accessible={false} name="lock-closed-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
           </View>
+          <Text style={styles.fieldHint}>ستة أحرف على الأقل</Text>
 
           {/* زر التسجيل */}
           <Pressable
@@ -192,13 +195,13 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     paddingHorizontal: spacing.lg,
-    paddingTop: 40,
+    paddingTop: spacing.lg,
     paddingBottom: spacing.xl,
     justifyContent: 'center',
   },
   headerContainer: {
     alignItems: 'center',
-    marginBottom: spacing.xl,
+    marginBottom: spacing.lg,
   },
   logoCircle: {
     width: 64,
@@ -229,11 +232,11 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
 
   // ─── Form Card ──────────────────────────────────────────────
   formCard: {
-    padding: spacing.lg,
+    padding: spacing.md,
     marginBottom: spacing.lg,
   },
   errorContainer: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     backgroundColor: colors.dangerSurface,
@@ -264,31 +267,42 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.surfaceBorder,
     borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: spacing.sm,
+    gap: spacing.xs,
+    overflow: 'hidden',
     marginBottom: spacing.md,
     minHeight: 48,
   },
   inputIcon: {
-    marginLeft: spacing.xs,
+    flexShrink: 0,
   },
   eyeIcon: {
-    marginRight: 0,
+    flexShrink: 0,
   },
   visibilityButton: {
     width: 48,
     height: 48,
+    flexShrink: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    marginLeft: -spacing.sm,
-    marginRight: -spacing.sm,
   },
   input: {
     flex: 1,
+    minWidth: 0,
     paddingVertical: spacing.xs,
     color: colors.textPrimary,
     fontFamily: typography.fonts.ui,
     fontSize: 14,
     textAlign: 'auto',
+  },
+  fieldHint: {
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.xs,
+    color: colors.textSecondary,
+    textAlign: 'auto',
+    writingDirection: 'rtl',
+    marginTop: -spacing.sm,
+    marginBottom: spacing.md,
   },
   btnSubmit: {
     backgroundColor: colors.primary,

@@ -57,7 +57,7 @@ export const arabicAuthErrorMessage = (error: unknown): string => {
   if (code === 'email_address_invalid' || /invalid email/i.test(message)) return 'البريد الإلكتروني غير صالح';
   if (code === 'same_password') return 'كلمة المرور الجديدة يجب أن تختلف عن كلمة المرور الحالية';
   if (code === 'weak_password' || /at least 6 characters|password should be/i.test(message)) {
-    return 'كلمة المرور يجب أن لا تقل عن 6 أحرف';
+    return 'كلمة المرور يجب أن لا تقل عن ستة أحرف';
   }
   if (code === 'over_email_send_rate_limit' || code === 'over_request_rate_limit' || /rate limit/i.test(message)) {
     return 'تمت محاولات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.';

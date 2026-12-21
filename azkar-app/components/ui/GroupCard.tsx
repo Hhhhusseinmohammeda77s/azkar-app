@@ -10,6 +10,7 @@ import { spacing, typography, radius, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import type { GroupId } from '@/constants/groups';
 import { pluralize } from '@/utils/pluralize';
+import { formatPercentArabic } from '@/utils/arabicNumbers';
 import { getGroupCompletionRatio } from '@/utils/athkarHelpers';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { useCustomZekrStore } from '@/store/useCustomZekrStore';
@@ -81,10 +82,10 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(
     const isCompleted = progress >= 1;
 
     const accessibilityPrefix = isCustom ? 'مجموعة مخصصة، ' : 'مجموعة ';
-    const accessibilityLabel = `${accessibilityPrefix}${title}، ${categoryLabel}${isDue ? '، الورد المستحق الآن' : ''}، اكتمل ${Math.round(progress * 100)} بالمئة`;
+    const accessibilityLabel = `${accessibilityPrefix}${title}، ${categoryLabel}${isDue ? '، الورد المستحق الآن' : ''}، اكتمل ${formatPercentArabic(progress * 100)}`;
 
     return (
-      <View style={styles.cardContainer}>
+      <View style={[styles.cardContainer, fontScale > 1.15 && styles.cardContainerLargeText]}>
         <AnimatedPressable
           entering={reduceMotion ? undefined : FadeInDown.delay(index * 80).springify().damping(14)}
           onPress={handlePress}
@@ -110,8 +111,8 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(
               <Text style={styles.customBadgeText}>مخصصة</Text>
             </View>
           )}
-          <View style={styles.content}>
-            <View style={[styles.iconCircle, isDue && styles.iconCircleDue, isDue && { marginTop: 32 * Math.max(1, fontScale) }]}>
+          <View style={[styles.content, isCustom && styles.contentWithBadge, isCustom && onManage && styles.contentWithManage]}>
+            <View style={[styles.iconCircle, isDue && styles.iconCircleDue, isDue && { marginTop: 20 * Math.max(1, fontScale) }]}>
               <Ionicons accessible={false}
                 name={icon as keyof typeof Ionicons.glyphMap}
                 size={22}
@@ -122,7 +123,7 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(
               {title}
             </Text>
             <Text style={styles.subtitle}>{categoryLabel}</Text>
-            <Text style={styles.progressText}>اكتمل {Math.round(progress * 100)}٪</Text>
+            <Text style={styles.progressText}>اكتمل {formatPercentArabic(progress * 100)}</Text>
           </View>
           <View
             style={styles.progressTrack}
@@ -159,14 +160,21 @@ GroupCard.displayName = 'GroupCard';
 
 const createScreenStyles = (colors: Colors) => StyleSheet.create({
   card: {
-    width: '48%',
+    // عرض كامل الحاوية (٤٨٪) — كانت ٤٨٪ داخل ٤٨٪ فتتقلص لربع العرض.
+    // flex:1 لا height:'100%': الحاوية تتمدد لارتفاع صف الشبكة فتملؤها
+    // البطاقة، وبلا marginBottom خاص (حاوية البطاقة تحمل فجوة الصف)
+    // فلا تتجاوز قاع الحاوية ولا تلتصق بالصف التالي.
+    width: '100%',
+    flex: 1,
     minHeight: 150,
-    marginBottom: spacing.md,
     overflow: 'hidden',
     position: 'relative',
   },
   // Half-width cards squeeze long titles at large system font; go full width.
   cardLargeText: {
+    width: '100%',
+  },
+  cardContainerLargeText: {
     width: '100%',
   },
   cardDue: {
@@ -180,7 +188,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   nowBadge: {
     position: 'absolute',
     top: spacing.sm,
-    right: spacing.sm,
+    start: spacing.sm,
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.xs,
     borderRadius: radius.full,
@@ -195,7 +203,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   customBadge: {
     position: 'absolute',
     top: spacing.sm,
-    left: spacing.sm,
+    end: spacing.sm,
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.xs,
     borderRadius: radius.full,
@@ -207,8 +215,19 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontSize: typography.sizes.xs,
     color: colors.secondary,
   },
+  contentWithManage: {
+    // زر الإدارة ٤٨ أسفل يمين البطاقة: احجز له قاع المحتوى فقط،
+    // ولا تُطِل البطاقة عن جاراتها في الصف (التمدد يساوي القيعان).
+    paddingBottom: 48,
+  },
+  contentWithBadge: {
+    // شارة «مخصصة» أعلى البطاقة كانت تتداخل مع الأيقونة عند ٣٢٠dp
+    // (بطاقة ~١٣١dp): ادفع المحتوى أسفل الشارة كما في شارة «الآن».
+    paddingTop: 36,
+  },
   iconCircleDue: {
-    marginTop: 32,
+    // يكفي لتجاوز قاع شارة «الآن» (~٣٥dp) دون إطالة البطاقة ٣٢dp عن جارتها.
+    marginTop: 20,
   },
   content: {
     padding: spacing.md,
@@ -228,6 +247,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   title: {
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.base,
+    lineHeight: typography.sizes.base * typography.lineHeights.ui,
     color: colors.textPrimary,
     textAlign: 'center',
     marginBottom: spacing.xs,
@@ -258,7 +278,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   cardContainer: {
     width: '48%',
-    minHeight: 150,
+    // تتمدد لارتفاع أطول بطاقة في صف الشبكة فتستوي القيعان.
+    alignSelf: 'stretch',
     marginBottom: spacing.md,
     overflow: 'visible',
     position: 'relative',
@@ -266,6 +287,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   manageButton: {
     position: 'absolute',
     bottom: spacing.sm,
+    // موضع الجهاز الأصلي فيزيائيًا (يمين أسفل البطاقة): end كانت تنقله
+    // لليسار تحت forceRTL دون تشخيص — أُرجع كما كان.
     right: spacing.sm,
     width: 48,
     height: 48,

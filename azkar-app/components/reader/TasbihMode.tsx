@@ -35,7 +35,10 @@ export const TasbihMode = React.memo(({ item, category, localFontSize, initialRa
   const currentCount = useTasbeehStore((s) => s.dailyProgress[item.id] ?? 0);
   const isFavorited = usePreferenceStore((s) => s.favorites.includes(item.id));
   const toggleFavorite = usePreferenceStore((s) => s.toggleFavorite);
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  // عرض/ارتفاع ضيّق (٣٢٠dp): دائرة وفجوات أدمج كي لا تختبئ الدائرة
+  // خلف زر العدّ ولا يختفي التلميح أسفل منطقة التمرير.
+  const compact = windowWidth <= 340 || windowHeight <= 640;
   const globalFontSize = useSettingsStore((st) => st.athkarFontSize);
   // قياس مربوط بمفتاحه: تغيّر عرض/خط/ذكر/جيل يُبطله في الرسم نفسه قبل
   // وصول onLayout الجديد، فلا سطح كامل لحظة بقياس قديم.
@@ -61,8 +64,10 @@ export const TasbihMode = React.memo(({ item, category, localFontSize, initialRa
   const protectedReading = shouldUseProtectedReading({
     count: item.count,
     textLength: item.zekr.length,
-    // +48: صف المفضلة/الإدارة المحجوز أعلى السطح الكامل
-    contentHeight: contentHeight > 0 ? contentHeight + 48 : 0,
+    // المحتوى المقاس بلا التلميح (يُعرض ثابتًا خارج التمرير في المحمي
+    // وأسفل العمود في الكامل): +48 صف الإجراءات +56 فجوة التلميح وارتفاعه
+    // المحجوز، فيبقى قرار الفرع ثابتًا أيًّا كان الفرع المعروض الآن.
+    contentHeight: contentHeight > 0 ? contentHeight + 48 + 56 : 0,
     viewportHeight,
     fontScale,
   });
@@ -196,25 +201,28 @@ export const TasbihMode = React.memo(({ item, category, localFontSize, initialRa
   }, [viewportKey]);
 
   const bigCount = (
-    <View style={styles.bigCountBlock}>
+    <View style={[styles.bigCountBlock, compact && styles.bigCountBlockCompact]}>
+      <Text style={styles.bigCountLabel} maxFontSizeMultiplier={1.3}>
+        {isCompleted && known ? 'اكتمل' : 'العدّ الحالي'}
+      </Text>
       <Text
-        style={[styles.bigCount, { color: isCompleted ? colors.secondary : colors.primary }]}
+        style={[styles.bigCount, compact && styles.bigCountCompact, isCompleted && (known ? styles.bigCountDone : styles.bigCountDoneWord), { color: isCompleted ? colors.secondary : colors.primary }]}
         maxFontSizeMultiplier={1.25}
         accessibilityLiveRegion="polite"
         accessibilityLabel={isCompleted
           ? `ذكر مكتمل، ${formatCountArabic(currentCount, target, known)}`
           : formatCountArabic(currentCount, target, known)}
       >
-        {isCompleted ? 'مكتمل' : known ? toArabicDigits(currentCount) : '—'}
+        {known ? toArabicDigits(currentCount) : isCompleted ? 'مكتمل' : '—'}
       </Text>
       {/* سطر الهدف محجوز دائماً: اختفاؤه عند الإكمال كان يقصّر المحتوى
           فيقلب الفرع محمياً/كاملاً تحت إصبع المستخدم لحظة الإكمال. */}
       <Text
-        style={[styles.bigTarget, isCompleted && styles.bigTargetReserved]}
+        style={[styles.bigTarget, compact && styles.bigTargetCompact]}
         maxFontSizeMultiplier={1.25}
-        accessible={!isCompleted}
-        importantForAccessibility={isCompleted ? 'no-hide-descendants' : 'auto'}
       >
+        {/* سطر الهدف ثابت الصيغة قبل الإكمال وبعده: «— مكتمل» كانت
+            تلتف سطرًا ثانيًا فتطيل الدائرة لحظة الإكمال */}
         {known ? `من ${toArabicDigits(target)}` : 'العدد غير محدد'}
       </Text>
     </View>
@@ -237,9 +245,9 @@ export const TasbihMode = React.memo(({ item, category, localFontSize, initialRa
     </View>
   );
 
-  const contentColumn = (hint: string) => (
+  const contentColumn = (
     <View
-      style={styles.contentColumn}
+      style={[styles.contentColumn, compact && styles.contentColumnCompact]}
       onLayout={(e) => onContentLayout(e.nativeEvent.layout.height)}
     >
       <DhikrText
@@ -251,22 +259,26 @@ export const TasbihMode = React.memo(({ item, category, localFontSize, initialRa
         selectable={!fullSurface}
       />
       {bigCount}
-      {/* تلميح محجوز الارتفاع بسطرين: التفافه/اختصاره عند الإكمال لا
-          يقصّر المحتوى فيقلب الفرع تحت إصبع المستخدم. */}
-      <Text style={styles.hint} numberOfLines={2} maxFontSizeMultiplier={1.3}>{hint}</Text>
     </View>
   );
 
+  // تلميح محجوز الارتفاع بسطرين خارج عمود القياس: في المحمي شريط ثابت
+  // فوق زر العدّ (مرئي دائمًا عند ٣٢٠dp، لا أسفل التمرير)، وفي الكامل
+  // أسفل العمود. ارتفاعه محسوب في قرار الفرع أعلاه فلا تذبذب.
+  const hintText = (hint: string) => (
+    <Text style={[styles.hint, compact && styles.hintCompact]} numberOfLines={2} maxFontSizeMultiplier={1.3}>{hint}</Text>
+  );
+
   if (!fullSurface) {
-    // وضع قراءة محمي: تمرير حر + زر عدّ صريح، لا عدّ بلمس النص.
+    // قراءة النص الطويل: تمرير حر + زر عدّ صريح برقم ظاهر، لا عدّ بلمس النص.
     // القياس مستمر هنا أيضاً، فتصغير الخط/الدوران يعيد السطح الكامل إن اتسع.
     return (
-      <View style={styles.wrap} onLayout={(e) => onViewportLayout(e.nativeEvent.layout.height)}>
+      <View style={[styles.wrap, compact && styles.wrapCompact]} onLayout={(e) => onViewportLayout(e.nativeEvent.layout.height)}>
         {actionsRow}
         <ScrollView
           ref={scrollRef}
           style={styles.scroll}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[styles.scrollContent, compact && styles.scrollContentCompact]}
           showsVerticalScrollIndicator={false}
           onScroll={onScroll}
           scrollEventThrottle={100}
@@ -276,13 +288,16 @@ export const TasbihMode = React.memo(({ item, category, localFontSize, initialRa
           onLayout={(e) => { dims.current.layout = e.nativeEvent.layout.height; applyRatio(); }}
           onContentSizeChange={(_w, h) => { dims.current.content = h; applyRatio(); }}
         >
-          {contentColumn(isCompleted ? 'مكتمل' : 'مرّر للقراءة، والمس بالأسفل للعدّ')}
+          <View style={styles.scrollCenterWrap}>{contentColumn}</View>
         </ScrollView>
+        <View style={styles.hintStrip}>
+          {hintText('نص طويل: مرّر لقراءته، والعدّ من الزر بالأسفل')}
+        </View>
         <Pressable
           ref={(node) => registerFocusRef?.(item.id, node)}
           onPress={onCount}
           disabled={isCompleted}
-          style={({ pressed }) => [styles.countBar, isCompleted && styles.countBarDone, pressed && !isCompleted && { opacity: 0.88 }]}
+          style={({ pressed }) => [styles.countBar, compact && styles.countBarCompact, isCompleted && styles.countBarDone, pressed && !isCompleted && { opacity: 0.88 }]}
           accessibilityRole="button"
           accessibilityLabel={isCompleted
             ? `ذكر مكتمل، ${formatCountArabic(currentCount, target, known)}`
@@ -293,7 +308,11 @@ export const TasbihMode = React.memo(({ item, category, localFontSize, initialRa
             style={[styles.countBarText, { color: isCompleted ? colors.secondary : colors.onAccent }]}
             maxFontSizeMultiplier={1.3}
           >
-            {isCompleted ? 'مكتمل' : 'اضغط للعدّ'}
+            {isCompleted
+              ? (known ? `اكتمل — ${formatCountArabic(currentCount, target, known)}` : 'اكتمل — التالي من الأسفل')
+              : known
+                ? `اضغط للعدّ · ${formatCountArabic(currentCount, target, known)}`
+                : 'اضغط للعدّ'}
           </Text>
         </Pressable>
       </View>
@@ -301,12 +320,13 @@ export const TasbihMode = React.memo(({ item, category, localFontSize, initialRa
   }
 
   return (
-    <View style={styles.wrap} onLayout={(e) => onViewportLayout(e.nativeEvent.layout.height)}>
+    <View style={[styles.wrap, compact && styles.wrapCompact]} onLayout={(e) => onViewportLayout(e.nativeEvent.layout.height)}>
       <Animated.View style={[styles.fill, fillStyle]} pointerEvents="none" />
       {/* ترتيب TalkBack: النص والوصف والمرجع والعداد أولاً، سطح العدّ أخيراً.
           السطح خلفي هندسياً (zIndex) والنص فوقه بلا لمس، وأزرار الإدارة فوق السطح. */}
       <View style={styles.surface} pointerEvents="none">
-        {contentColumn(isCompleted ? 'مكتمل' : 'المس الشاشة للعدّ')}
+        {contentColumn}
+        {hintText(isCompleted ? 'مكتمل' : 'المس الشاشة للعدّ')}
       </View>
       <Pressable
         ref={(node) => registerFocusRef?.(item.id, node)}
@@ -328,31 +348,69 @@ TasbihMode.displayName = 'TasbihMode';
 
 const createStylesFn = (colors: Colors) => StyleSheet.create({
   wrap: { flex: 1, paddingHorizontal: spacing.lg, position: 'relative', overflow: 'hidden' },
+  wrapCompact: { paddingHorizontal: spacing.md },
   fill: {
     position: 'absolute', start: 0, end: 0, bottom: 0, top: 0, transformOrigin: 'bottom',
     backgroundColor: colors.primarySurfaceSoft,
   },
   // هامشا الحافة لإيماءة رجوع النظام؛ التلميح لا يدّعي «أي مكان» حرفياً.
   surfaceTouch: { position: 'absolute', top: 48, bottom: 0, start: 24, end: 24, zIndex: 0 },
-  surface: { flex: 1, alignItems: 'center', justifyContent: 'center', zIndex: 1, paddingTop: 48 },
+  surface: { flex: 1, alignItems: 'center', justifyContent: 'center', zIndex: 1, paddingTop: 48, gap: spacing.md },
   actionsOverlay: { position: 'absolute', top: 0, start: spacing.lg, end: spacing.lg, zIndex: 2 },
   actionsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   iconBtn: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
-  contentColumn: { alignItems: 'center', gap: spacing.lg, alignSelf: 'stretch' },
+  contentColumn: { alignItems: 'center', gap: spacing.md, alignSelf: 'stretch' },
+  contentColumnCompact: { gap: spacing.sm },
   scroll: { flex: 1 },
-  scrollContent: { flexGrow: 1, justifyContent: 'center', paddingVertical: spacing.lg },
-  bigCountBlock: { alignItems: 'center' },
+  scrollContent: { flexGrow: 1, justifyContent: 'flex-start', paddingVertical: spacing.lg },
+  // يوسّط المحتوى إن اتسع، وإن طال تمدد معه فبدأ من الأعلى — فلا يفيض
+  // النصف السفلي (الدائرة) خلف زر العدّ كما كان مع justifyContent:center
+  // على حاوية التمرير نفسها عند ٣٢٠dp.
+  scrollCenterWrap: { flexGrow: 1, justifyContent: 'center' },
+  scrollContentCompact: { paddingVertical: spacing.sm },
+  bigCountBlock: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: 112,
+    minHeight: 112,
+    borderRadius: 56,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    backgroundColor: colors.primarySurfaceSoft,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  bigCountBlockCompact: {
+    minWidth: 96,
+    minHeight: 96,
+    borderRadius: 48,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+  },
+  bigCountLabel: {
+    fontFamily: typography.fonts.ui,
+    fontSize: typography.sizes.xs,
+    color: colors.textSecondary,
+    textAlign: 'center',
+  },
   bigCount: {
     fontFamily: typography.fonts.uiBold,
-    fontSize: 44,
-    // ارتفاع سطر واسع + حشوة داخلية: رقم العدّ لا يُقصّ بصرياً (لقطات الويب)
-    lineHeight: 72,
+    fontSize: 52,
+    // ارتفاع صندوق ثابت: رقم مكتمل/كلمة «مكتمل» لا يقلّصان الدائرة
+    height: 72,
+    textAlignVertical: 'center',
+    // غليف ٠/١ المشرقي صغير بطبيعته؛ الحجم الكبير والدائرة يجعلانه مقروءاً لا مقصوصاً.
+    lineHeight: 64,
     includeFontPadding: true,
     paddingVertical: spacing.xs,
     fontVariant: ['tabular-nums'],
     textAlign: 'center',
   },
-  bigTargetReserved: { opacity: 0 },
+  bigCountCompact: { fontSize: 40, lineHeight: 48, paddingVertical: 0, height: 48 },
+  // الرقم المكتمل بنفس حجم الرقم الجاري: تصغيره كان ينكمش بالدائرة
+  // لحظة الإكمال وقد يقلب فرع الحماية قرب العتبة.
+  bigCountDone: {},
+  bigCountDoneWord: { fontSize: 28, lineHeight: 36 },
   bigTarget: {
     fontFamily: typography.fonts.ui,
     fontSize: typography.sizes.base,
@@ -361,11 +419,15 @@ const createStylesFn = (colors: Colors) => StyleSheet.create({
     textAlign: 'center',
     fontVariant: ['tabular-nums'],
   },
-  hint: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, lineHeight: 20, minHeight: 52, color: colors.textSecondary, textAlign: 'center' },
+  bigTargetCompact: { fontSize: typography.sizes.sm, lineHeight: 20 },
+  hint: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, lineHeight: 20, minHeight: 40, color: colors.textSecondary, textAlign: 'center' },
+  hintCompact: { fontSize: 13 },
+  hintStrip: { alignItems: 'center', justifyContent: 'center', paddingTop: spacing.xs },
   countBar: {
     minHeight: 60, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md,
     backgroundColor: colors.primary, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, marginBottom: spacing.sm,
   },
   countBarDone: { backgroundColor: colors.secondarySurface, borderWidth: 1, borderColor: colors.secondaryBorder },
+  countBarCompact: { minHeight: 52 },
   countBarText: { fontFamily: typography.fonts.uiBold, fontSize: 20, lineHeight: 28 },
 });

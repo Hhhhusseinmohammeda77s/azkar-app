@@ -142,7 +142,7 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 560,
     minHeight: 56,
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     flexWrap: 'wrap',

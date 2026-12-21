@@ -100,7 +100,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     textAlign: 'center',
   },
   emptyInstruction: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'center',
     alignItems: 'center',

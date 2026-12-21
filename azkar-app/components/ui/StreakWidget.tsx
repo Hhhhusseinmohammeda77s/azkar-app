@@ -10,6 +10,7 @@ import { useStreakStore, getTodayString } from '@/store/useStreakStore';
 import { useFocusEffect } from 'expo-router';
 import { useMomentClock } from '@/utils/moments';
 import { pluralize } from '@/utils/pluralize';
+import { formatPercentArabic } from '@/utils/arabicNumbers';
 
 const DAY_ABBREVIATIONS: Record<string, string> = {
   'الأحد': 'ح',
@@ -62,14 +63,14 @@ export const StreakWidget = React.memo(() => {
       <Text style={styles.definition}>اليوم المكتمل = ورد الصباح + ورد المساء.</Text>
 
       <View style={styles.detailsRow}>
-        <Text style={styles.detailText}>مؤشر الاستمرار: {strength}%</Text>
+        <Text style={styles.detailText}>مؤشر الاستمرار: {formatPercentArabic(strength)}</Text>
         <Text style={styles.detailText}>
           {grace.available ? 'يوم السماح متاح هذا الشهر' : 'استُخدم يوم السماح هذا الشهر'}
         </Text>
       </View>
       <Text style={styles.definition}>{grace.explanation}</Text>
       <Text style={styles.definition}>
-        يقيس المؤشر انتظام آخر 28 يومًا؛ اليوم الفائت يخفضه ولا يصفّره.
+        يقيس المؤشر انتظام آخر ٢٨ يومًا؛ اليوم الفائت يخفضه ولا يصفّره.
       </Text>
 
       <View style={styles.dotsRow}>
@@ -113,10 +114,11 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   titleContainer: {
     flex: 1,
-    alignItems: 'flex-end',
+    minWidth: 0,
+    alignItems: 'flex-start',
   },
   titleRow: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
   },
@@ -136,7 +138,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     fontFamily: typography.fonts.uiBold,
     fontSize: typography.sizes.lg,
     color: colors.secondary,
-    textAlign: 'left',
+    textAlign: 'auto',
+    writingDirection: 'rtl',
   },
   definition: {
     fontFamily: typography.fonts.ui,
@@ -146,7 +149,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     textAlign: 'auto',
   },
   detailsRow: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     justifyContent: 'space-between',
     flexWrap: 'wrap',
     gap: spacing.sm,
@@ -161,7 +164,10 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   dotsRow: {
     flexDirection: 'row',
-    justifyContent: 'space-around',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-start',
+    gap: spacing.xs,
+    rowGap: spacing.md,
     alignItems: 'center',
     marginTop: spacing.md,
     paddingTop: spacing.sm,
@@ -169,6 +175,10 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     borderTopColor: colors.surfaceBorder,
   },
   dotColumn: {
+    // ٤+٣ ككبسولات dashboard: سبعة أعمدة تقصّ «مكتمل» عند ٣٢٠dp.
+    flexBasis: '23%',
+    flexGrow: 1,
+    maxWidth: '23.8%',
     alignItems: 'center',
     gap: spacing.xs,
   },

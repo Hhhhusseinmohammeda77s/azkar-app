@@ -18,9 +18,15 @@ type ReminderWard = 'morning' | 'evening' | 'sleep';
 type ReminderType = 'quiet' | 'alarm';
 type ReminderTypes = Partial<Record<ReminderWard, ReminderType>>;
 
+// مستخدم جديد: كل التذكيرات مطفأة حتى يفعّلها بنفسه ويمنح الإذن.
+// الافتراضي «مفعّل» بلا إذن كان يجعل الرئيسية تقول «تذكير مفعّل»
+// والإعدادات تقول العكس بعد أول زيارة (مصالحة الإذن تصفّرها).
 const freshNotificationSettings = {
   ...DEFAULT_NOTIFICATION_SETTINGS,
+  morningEnabled: false,
+  eveningEnabled: false,
   sleepEnabled: false,
+  fridayEnabled: false,
 };
 
 // ─── قراءة الإعدادات المحفوظة ─────────────────────────────────

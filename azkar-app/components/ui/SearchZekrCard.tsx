@@ -127,6 +127,7 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   contextContainer: {
     flex: 1,
+    minWidth: 0,
   },
   categoryText: {
     fontFamily: typography.fonts.uiBold,
@@ -157,7 +158,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
     flexShrink: 1,
   },
   chevronContainer: {
-    flex: 1,
-    alignItems: 'flex-start',
+    flexShrink: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
