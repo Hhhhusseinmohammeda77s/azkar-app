@@ -53,7 +53,10 @@ const NotificationHandler = ({ ready }: { ready: boolean }) => {
     if (actionId === 'MARK_DONE' || actionId === 'SNOOZE_30') {
       handledResponse.current = response;
       clearLastNotificationResponse();
-      void handleNotificationAction(response);
+      // 01-2: لا رفض غير معالَج — فشل التأجيل/الإكمال يُسجَّل ولا يضيع صامتًا.
+      void handleNotificationAction(response).catch((error) => {
+        console.error('Failed to handle notification action:', error);
+      });
       return;
     }
     setPendingUrl(url);

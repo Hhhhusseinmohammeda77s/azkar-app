@@ -931,7 +931,9 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   completionCard: {
     padding: spacing.md,
     borderRadius: radius.lg, borderWidth: 1, borderColor: colors.secondaryBorder,
-    backgroundColor: colors.secondarySurface,
+    // بطاقة عائمة فوق نص الذكر: خلفية معتمة لا secondarySurface شبه
+    // الشفافة في الداكن (rgba 0.12) التي كان النص خلفها يُقرأ من خلالها.
+    backgroundColor: colors.dialogBackground,
   },
   completionTitle: {
     fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.xl,

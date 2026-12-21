@@ -692,6 +692,8 @@ const createScreenStyles = (colors: Colors) => StyleSheet.create({
   },
   homeButton: {
     marginTop: spacing.lg,
+    minHeight: 48,
+    justifyContent: 'center',
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
     backgroundColor: colors.primary,

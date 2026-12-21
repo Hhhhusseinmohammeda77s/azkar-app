@@ -9,6 +9,8 @@ import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { useCustomZekrStore } from '@/store/useCustomZekrStore';
 import { DEFAULT_NOTIFICATION_SETTINGS, type NotificationSettings } from '@/types/athkar';
 import { getTodayDateString, getMergedAthkar } from '@/utils/athkarHelpers';
+import { createScheduleQueue } from '@/utils/scheduleQueue';
+import { cancelScheduledExceptSnoozes, snoozeIdentifier } from '@/utils/snoozeScheduling';
 import {
   getCurrentMoment,
   getMomentWindows,
@@ -211,6 +213,14 @@ export const hasNotificationPermission = async (): Promise<boolean> => {
   }
 };
 
+// تسلسل الجدولة والإلغاء: فحص revision قبل scheduleNotificationAsync لا
+// يكفي — عملية بدأت فعلًا قد تهبط بعد إلغاء/جدولة أحدث فتُحيي تذكيرًا
+// مطفأً أو تكرّره. طابور واحد يجعل كل عملية ذرّية بالنسبة لأخواتها.
+// 01-2: التأجيل يمر عبر الطابور نفسه وموسوم (data.snooze + معرّف ثابت)،
+// وإعادة الجدولة تلغي انتقائيًا كل مجدول إلا تأجيل ورد مفعّل — فلا يضيع
+// التأجيل في أي ترتيب: قبل إعادة الجدولة أو بعدها.
+const enqueueSchedule = createScheduleQueue();
+
 export const handleNotificationAction = async (
   response: Notifications.NotificationResponse
 ): Promise<void> => {
@@ -246,11 +256,13 @@ export const handleNotificationAction = async (
       }
     }
   } else if (actionIdentifier === 'SNOOZE_30') {
-    await Notifications.scheduleNotificationAsync({
+    await enqueueSchedule(() => Notifications.scheduleNotificationAsync({
+      identifier: snoozeIdentifier(ward),
       content: {
         title: content.title,
         body: content.body,
-        data: content.data,
+        // الوسم ما يميّز التأجيل عند الإلغاء الانتقائي في إعادة الجدولة.
+        data: { ...content.data, ward, snooze: true },
         sound: content.sound ?? false,
         categoryIdentifier: 'ATHKAR',
       },
@@ -259,23 +271,13 @@ export const handleNotificationAction = async (
         date: new Date(Date.now() + 30 * 60 * 1000),
         channelId: Platform.OS === 'android' ? 'default' : undefined,
       },
-    });
+    }));
   }
 };
 
 // ─── جدولة جميع الإشعارات ────────────────────────────────────
 
 let scheduleRevision = 0;
-
-// تسلسل الجدولة والإلغاء: فحص revision قبل scheduleNotificationAsync لا
-// يكفي — عملية بدأت فعلًا قد تهبط بعد إلغاء/جدولة أحدث فتُحيي تذكيرًا
-// مطفأً أو تكرّره. طابور واحد يجعل كل عملية ذرّية بالنسبة لأخواتها.
-let scheduleQueue: Promise<unknown> = Promise.resolve();
-const enqueueSchedule = <T,>(operation: () => Promise<T>): Promise<T> => {
-  const run = scheduleQueue.then(operation, operation);
-  scheduleQueue = run.catch(() => {});
-  return run;
-};
 
 export const scheduleAllNotifications = (
   settings: NotificationSettings,
@@ -287,7 +289,13 @@ const scheduleAllNow = async (
   reminderTypes?: Partial<Record<Ward, 'quiet' | 'alarm'>>
 ): Promise<void> => {
   const revision = ++scheduleRevision;
-  await Notifications.cancelAllScheduledNotificationsAsync();
+  // إلغاء انتقائي لا cancelAll: تأجيل ورد مفعّل يبقى بموعدِه، وتأجيل
+  // ورد أُطفئ يُلغى مع تذكيره. فشل إلغاء يوقف الجدولة الجديدة بدل
+  // تكديسها فوق قديمة ناجية، والتأجيل لا يُمسّ.
+  await cancelScheduledExceptSnoozes(
+    Notifications,
+    wards.filter((ward) => settings[`${ward}Enabled`]),
+  );
   const channelId = Platform.OS === 'android' ? 'default' : undefined;
 
   const schedule = async (request: Parameters<typeof Notifications.scheduleNotificationAsync>[0]) => {
@@ -357,6 +365,8 @@ const scheduleAllNow = async (
 
 // ─── إلغاء جميع الإشعارات ────────────────────────────────────
 
+// إلغاء شامل صريح (رفض الصلاحية): يشمل التأجيل عمدًا — بلا صلاحية لا
+// يصل شيء. حفظ التأجيل خاص بإعادة الجدولة أعلاه لا بهذا المسار.
 export const cancelAllNotifications = (): Promise<void> => enqueueSchedule(async () => {
   scheduleRevision++;
   await Notifications.cancelAllScheduledNotificationsAsync();

@@ -2,15 +2,26 @@ import { create } from 'zustand';
 import { createMMKV } from 'react-native-mmkv';
 import { AppState } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
-import { supabase } from '@/utils/supabase';
+import { supabase, supabaseConfigured, SUPABASE_NOT_CONFIGURED_MESSAGE } from '@/utils/supabase';
+import { cloudRowToProgress, mergeStreakProgress, totalWithGuestCloudDelta } from '@/utils/streakMerge';
 import { AUTH_REDIRECT_URL, arabicAuthErrorMessage, completeAuthRedirect, isGoogleProviderEnabled } from '@/utils/authCallback';
-import { useStreakStore } from './useStreakStore';
+import { getTodayString, useStreakStore } from './useStreakStore';
 import { useTasbeehStore } from './useTasbeehStore';
 import { useCustomZekrStore } from './useCustomZekrStore';
 import { usePreferenceStore } from './usePreferenceStore';
 import { useCustomGroupsStore } from './useCustomGroupsStore';
 import { useReaderStore } from './useReaderStore';
-import { setLocalDataOwner } from '@/utils/localOwnerStorage';
+import { getLocalDataOwner, setLocalDataOwner } from '@/utils/localOwnerStorage';
+import {
+  clearGuestMergeCloudDelta,
+  ensureGuestEpoch,
+  hasGuestMergeJournal,
+  markGuestMergeCloudDeltaSyncing,
+  mergeGuestProgressForSignIn,
+  readGuestMergeCloudDelta,
+  recoverGuestProgressMerge,
+} from '@/utils/guestProgressMergeStorage';
+import { authEventAction, performGuestSkip, performSignInRestore, shouldSync } from '@/utils/guestSession';
 import type { User, Session, AuthError } from '@supabase/supabase-js';
 
 // يكمل جلسة مصادقة المتصفح عند عودة التطبيق من رابط خارجي (لا يفعل شيئاً
@@ -27,12 +38,14 @@ interface AuthState {
   initialized: boolean;
   syncStatus: 'idle' | 'syncing' | 'synced' | 'offline';
   syncError: string | null;
+  // فشل/حظر دمج تقدم الضيف يُعلَن للمستخدم ولا يبقى صامتاً.
+  guestMergeError: string | null;
   initialize: () => Promise<void>;
   signUp: (email: string, password: string, username: string) => Promise<{ error: AuthError | null }>;
   signIn: (emailOrUsername: string, password: string) => Promise<{ error: AuthError | null }>;
   signInWithGoogle: () => Promise<{ error: AuthError | null; cancelled?: boolean }>;
   signOut: () => Promise<{ error: AuthError | null }>;
-  skip: () => void;
+  skip: () => Promise<void>;
   resetSkip: () => void;
   retrySync: () => Promise<void>;
 }
@@ -52,8 +65,9 @@ const hydrateCloudSnapshot = (data: Parameters<ReturnType<typeof useStreakStore.
   }
 };
 
-const activateLocalOwner = (userId: string | null) => {
-  if (!setLocalDataOwner(userId)) return;
+const activateLocalOwner = (userId: string | null, forceHydrate = false) => {
+  const changed = setLocalDataOwner(userId);
+  if (!changed && !forceHydrate) return;
   syncGeneration++;
   if (syncTimeout) clearTimeout(syncTimeout);
   syncTimeout = null;
@@ -65,89 +79,130 @@ const activateLocalOwner = (userId: string | null) => {
   useReaderStore.getState().hydrateForOwner();
 };
 
+/**
+ * دمج فترة الضيف في دلو الحساب قبل تفعيله ومزامنته. الفشل لا يمحو
+ * شيئاً: دلو الضيف يبقى والسجل يجعل المحاولة التالية تكمل بلا ازدواج.
+ * يعيد true إن تغيّر دلو الحساب ويحتاج إعادة تهيئة قسرية.
+ */
+const GUEST_MERGE_FAILED_MESSAGE =
+  'تعذّر دمج تقدم فترة الضيف في حسابك حتى الآن. تقدمك محفوظ على هذا الجهاز ولم يُحذف؛ سجّل الدخول بالحساب نفسه مرة أخرى لإكمال الدمج.';
+
+const attemptGuestProgressMerge = (userId: string): boolean => {
+  try {
+    const result = mergeGuestProgressForSignIn(userId);
+    if (result.status === 'blocked-other-account') {
+      useAuthStore.setState({ guestMergeError: GUEST_MERGE_FAILED_MESSAGE });
+      return false;
+    }
+    useAuthStore.setState({ guestMergeError: null });
+    return result.status === 'merged' || result.status === 'recovered';
+  } catch (error) {
+    console.error('Guest progress merge failed; guest bucket retained:', error);
+    useAuthStore.setState({ guestMergeError: GUEST_MERGE_FAILED_MESSAGE });
+    // A partial merge may already have written account keys: force a
+    // re-hydrate so stale in-memory state cannot write over them.
+    return true;
+  }
+};
+
 const isCurrentSync = (userId: string, generation: number) =>
   activeSyncUserId === userId && syncGeneration === generation;
 
-const uploadSnapshot = async (userId: string, merge: boolean) => {
+// 49-3: دمج قبل كل upsert بلا استثناء — المسار الروتيني كان يكتب لقطة
+// الجهاز المحلية عمياء فوق صف السحابة فيمحو تقدّم جهاز آخر. القراءة
+// السحابية الآن جزء من كل مزامنة؛ فشلها يعني لا كتابة (offline) لا كتابة عمياء.
+// القيد المتبقي المعلن: سباق كتابتين متزامنتين فعلًا يحتاج كتابة ذرّية/
+// إصدارًا في السحابة (قرار/لوحة) — الدمج هنا يغلق مسار الكتابة العمياء فقط.
+const uploadSnapshot = async (userId: string) => {
   const generation = syncGeneration;
   if (!isCurrentSync(userId, generation)) return;
   useAuthStore.setState({ syncStatus: 'syncing', syncError: null });
 
   try {
     const localState = useStreakStore.getState();
-    let cloudData: {
-      total_athkar_count?: number;
-      current_streak?: number;
-      longest_streak?: number;
-      completion_history?: Record<string, { morning: boolean; evening: boolean; sleep: boolean }>;
-      grace_used_dates?: string[];
-    } | null = null;
+    const { data, error: readError } = await supabase
+      .from('user_progress')
+      .select('*')
+      .eq('id', userId)
+      .maybeSingle();
+    if (readError) throw readError;
+    if (!isCurrentSync(userId, generation)) return;
 
-    if (merge) {
-      const { data, error } = await supabase
-        .from('user_progress')
-        .select('*')
-        .eq('id', userId)
-        .maybeSingle();
-      if (error) throw error;
-      if (!isCurrentSync(userId, generation)) return;
-      cloudData = data;
-    }
-
-    let totalAthkarCount = localState.totalAthkarCount;
-    let currentStreak = localState.currentStreak;
-    let longestStreak = localState.longestStreak;
-    let lastCompletedDate = localState.lastCompletedDate;
-    let completionHistory = { ...localState.completionHistory };
-    let graceUsedDates = [...localState.graceUsedDates];
-
-    if (cloudData) {
-      totalAthkarCount = Math.max(totalAthkarCount, cloudData.total_athkar_count || 0);
-      longestStreak = Math.max(longestStreak, cloudData.longest_streak || 0);
-      const cloudHistory = cloudData.completion_history || {};
-      completionHistory = { ...cloudHistory, ...localState.completionHistory };
-      const cloudLatestDate = Object.keys(cloudHistory)
-        .filter((date) => cloudHistory[date]?.morning && cloudHistory[date]?.evening)
-        .sort()
-        .pop() ?? null;
-      if (cloudLatestDate && (!lastCompletedDate || cloudLatestDate > lastCompletedDate)) {
-        currentStreak = cloudData.current_streak || 0;
-        lastCompletedDate = cloudLatestDate;
-      }
-      graceUsedDates = Array.from(new Set([...(cloudData.grace_used_dates || []), ...graceUsedDates]));
-    }
-
-    // النشاط الذي حدث أثناء القراءة لا يُستبدل بلقطة أقدم.
-    const latestState = useStreakStore.getState();
-    completionHistory = { ...completionHistory, ...latestState.completionHistory };
-    totalAthkarCount = Math.max(totalAthkarCount, latestState.totalAthkarCount);
-    longestStreak = Math.max(longestStreak, latestState.longestStreak);
-    if (latestState.lastCompletedDate && (!lastCompletedDate || latestState.lastCompletedDate >= lastCompletedDate)) {
-      lastCompletedDate = latestState.lastCompletedDate;
-      currentStreak = latestState.currentStreak;
-    }
-    graceUsedDates = Array.from(new Set([...graceUsedDates, ...latestState.graceUsedDates]));
-
-    const snapshot = {
-      totalAthkarCount,
-      currentStreak,
-      longestStreak,
-      lastCompletedDate,
-      completionHistory,
-      graceUsedDates,
+    const local = {
+      totalAthkarCount: localState.totalAthkarCount,
+      currentStreak: localState.currentStreak,
+      longestStreak: localState.longestStreak,
+      lastCompletedDate: localState.lastCompletedDate,
+      completionHistory: localState.completionHistory,
+      graceUsedDates: localState.graceUsedDates,
     };
+    const cloud = cloudRowToProgress(data);
+    // تاريخ واحد للدمجين: السلسلة تُعاد حسابها من التاريخ المدمج
+    // والسماح حتى لا تنقص ١ عند اكتمال يوم مقسوم بين جهازين.
+    const today = getTodayString();
+    let snapshot = cloud ? mergeStreakProgress(local, cloud, today) : local;
+
+    // النشاط الذي حدث أثناء القراءة لا يُستبدل بلقطة أقدم، ويُدمج
+    // بنفس القواعد (OR لكل ورد، والأكبر عند تساوي آخر يوم مكتمل).
+    const latestState = useStreakStore.getState();
+    snapshot = mergeStreakProgress(snapshot, {
+      totalAthkarCount: latestState.totalAthkarCount,
+      currentStreak: latestState.currentStreak,
+      longestStreak: latestState.longestStreak,
+      lastCompletedDate: latestState.lastCompletedDate,
+      completionHistory: latestState.completionHistory,
+      graceUsedDates: latestState.graceUsedDates,
+    }, today);
+
+    // Guest taps merged locally ride on top of a cloud total that advanced
+    // on another device during the guest period; the pending delta clears
+    // only after a successful upsert that already contains it locally.
+    const pendingGuestDelta = readGuestMergeCloudDelta(userId);
+    const guestDeltaValid = pendingGuestDelta !== null
+      && pendingGuestDelta.receiptIds.every((id) => latestState.guestMergeReceipts.includes(id));
+    if (pendingGuestDelta && !guestDeltaValid) clearGuestMergeCloudDelta(userId);
+    snapshot = {
+      ...snapshot,
+      totalAthkarCount: totalWithGuestCloudDelta({
+        localTotal: latestState.totalAthkarCount,
+        cloudTotal: cloud ? cloud.totalAthkarCount : null,
+        snapshotTotal: snapshot.totalAthkarCount,
+        pendingDelta: guestDeltaValid ? pendingGuestDelta.delta : 0,
+        syncingSnapshotTotal: guestDeltaValid ? pendingGuestDelta.syncingSnapshotTotal : undefined,
+        baselineTotal: guestDeltaValid ? pendingGuestDelta.baselineTotal : undefined,
+        syncingCloudTotal: guestDeltaValid ? pendingGuestDelta.syncingCloudTotal : undefined,
+        syncingDelta: guestDeltaValid ? pendingGuestDelta.syncingDelta : undefined,
+        landedDelta: guestDeltaValid ? pendingGuestDelta.landedDelta : undefined,
+      }),
+    };
+
     if (isCurrentSync(userId, generation)) {
+      if (guestDeltaValid) {
+        const landedProof = pendingGuestDelta.syncingSnapshotTotal !== undefined
+          && cloud !== null && cloud.totalAthkarCount >= pendingGuestDelta.syncingSnapshotTotal
+          ? Math.min(pendingGuestDelta.delta, pendingGuestDelta.syncingDelta ?? pendingGuestDelta.delta)
+          : (pendingGuestDelta.landedDelta ?? 0);
+        markGuestMergeCloudDeltaSyncing(
+          userId, snapshot.totalAthkarCount, cloud ? cloud.totalAthkarCount : null,
+          pendingGuestDelta.delta, landedProof,
+        );
+      }
       hydrateCloudSnapshot(snapshot);
       const { error } = await supabase.from('user_progress').upsert({
         id: userId,
-        total_athkar_count: totalAthkarCount,
-        current_streak: currentStreak,
-        longest_streak: longestStreak,
-        completion_history: completionHistory,
-        grace_used_dates: graceUsedDates,
+        total_athkar_count: snapshot.totalAthkarCount,
+        current_streak: snapshot.currentStreak,
+        longest_streak: snapshot.longestStreak,
+        completion_history: snapshot.completionHistory,
+        grace_used_dates: snapshot.graceUsedDates,
         updated_at: new Date().toISOString(),
       });
       if (error) throw error;
+      // While a merge journal is still pending, keep the delta: recovery
+      // would otherwise re-record it after this clear and double-count.
+      // The syncing marker protects the next sync; it clears once the
+      // journal has finished.
+      if (guestDeltaValid && !hasGuestMergeJournal()) clearGuestMergeCloudDelta(userId);
     }
 
     if (isCurrentSync(userId, generation)) {
@@ -164,13 +219,15 @@ const uploadSnapshot = async (userId: string, merge: boolean) => {
   }
 };
 
-const queueSync = (userId: string, merge: boolean): Promise<boolean> => {
+const queueSync = (userId: string): Promise<boolean> => {
+  // Central guest gate: no caller can sync the previous account in guest mode.
+  if (useAuthStore.getState().skipped) return Promise.resolve(false);
   const generation = syncGeneration;
   syncQueue = syncQueue.then(async () => {
     if (!isCurrentSync(userId, generation)) return;
     if (syncTimeout) clearTimeout(syncTimeout);
     syncTimeout = null;
-    await uploadSnapshot(userId, merge);
+    await uploadSnapshot(userId);
     // لا تسمح لردّ قديم بالعودة بعد تغيير الحساب.
     if (!isCurrentSync(userId, syncGeneration)) return;
   });
@@ -181,11 +238,12 @@ const queueSync = (userId: string, merge: boolean): Promise<boolean> => {
 
 const scheduleSync = () => {
   const userId = activeSyncUserId;
-  if (!userId || hydratingCloud) return;
+  if (hydratingCloud) return;
+  if (!userId || !shouldSync({ skipped: useAuthStore.getState().skipped, userId, activeSyncUserId })) return;
   if (syncTimeout) clearTimeout(syncTimeout);
   syncTimeout = setTimeout(() => {
     syncTimeout = null;
-    void queueSync(userId, false);
+    void queueSync(userId);
   }, 1000);
 };
 
@@ -207,6 +265,14 @@ const networkError = (error: unknown): AuthError => {
   } as AuthError;
 };
 
+// 43-3: بناء غير مُعدّ — رسالة إعداد واضحة بدل خطأ شبكة على مضيف وهمي.
+const notConfiguredError = (): AuthError => ({
+  name: 'AuthApiError',
+  message: SUPABASE_NOT_CONFIGURED_MESSAGE,
+  status: 0,
+  code: 'supabase_not_configured',
+} as AuthError);
+
 const signOutSyncError = (): AuthError => ({
   name: 'AuthApiError',
   message: 'تعذر رفع بياناتك إلى السحابة، لذلك لم يتم تسجيل الخروج. بياناتك محفوظة على هذا الجهاز؛ تحقق من الاتصال وحاول مرة أخرى.',
@@ -221,20 +287,52 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   initialized: false,
   syncStatus: 'idle',
   syncError: null,
+  guestMergeError: null,
 
   initialize: async () => {
     if (get().initialized) return;
+    // Finish any interrupted guest merge and clear consumed-epoch leftovers
+    // before guest or account use resumes.
+    let mergeChangedAccount = false;
+    if (!get().skipped) {
+      // While guest mode is on, a journaled merge stays pending so the
+      // guest's visible progress is not pulled into an account they have
+      // not signed into yet; it completes (with delta) at sign-in.
+      try {
+        const recovered = recoverGuestProgressMerge();
+        mergeChangedAccount = recovered?.status === 'recovered' || recovered?.status === 'merged';
+        if (recovered?.status === 'blocked-other-account') {
+          set({ guestMergeError: GUEST_MERGE_FAILED_MESSAGE });
+        }
+      } catch (error) {
+        console.error('Guest progress merge recovery failed; guest bucket retained:', error);
+        set({ guestMergeError: GUEST_MERGE_FAILED_MESSAGE });
+        mergeChangedAccount = true;
+      }
+    }
     try {
-      const { data: { session }, error } = await supabase.auth.getSession();
+      const { data: { session: storedSession }, error } = await supabase.auth.getSession();
       if (error) throw error;
+      // Guest mode with a leftover stored session (pre-fix state): the
+      // guest choice wins — local-scope sign-out, no account sync.
+      let session = storedSession;
+      if (get().skipped && session) {
+        await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+        session = null;
+      }
       activeSyncUserId = session?.user?.id ?? null;
-      activateLocalOwner(activeSyncUserId);
+      if (activeSyncUserId) {
+        // A restored session after a guest period (sign-in event missed or
+        // merge previously failed) inherits guest progress before sync.
+        mergeChangedAccount = attemptGuestProgressMerge(activeSyncUserId) || mergeChangedAccount;
+      }
+      activateLocalOwner(activeSyncUserId, mergeChangedAccount);
       set({
         session,
         user: session?.user ?? null,
         syncStatus: session?.user ? 'offline' : 'idle',
       });
-      if (session?.user) void queueSync(session.user.id, true);
+      if (session?.user) void queueSync(session.user.id);
     } catch {
       // لا نحذف جلسة موجودة في الذاكرة بسبب فشل شبكي مؤقت.
       activeSyncUserId = get().user?.id ?? null;
@@ -244,10 +342,51 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
 
     supabase.auth.onAuthStateChange((event, newSession) => {
+      // Guest mode wins over leftover-session events (INITIAL_SESSION /
+      // TOKEN_REFRESHED after a failed local sign-out): never resurrect
+      // the previous account; retry the local-scope sign-out instead.
+      if (authEventAction(get().skipped, event, !!newSession) === 'suppress-guest') {
+        activeSyncUserId = null;
+        set({ user: null, session: null, loading: false, syncStatus: 'idle', syncError: null });
+        void supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+        return;
+      }
       const userId = newSession?.user?.id ?? null;
       const previousUserId = get().user?.id ?? null;
+      if (event === 'SIGNED_IN' && userId) {
+        // Guest progress merges into the account bucket before the owner
+        // switch and before any cloud sync; guest bucket then clears.
+        let mergeChangedAccount = false;
+        performSignInRestore(userId, {
+          mergeGuestProgress: (id) => { mergeChangedAccount = attemptGuestProgressMerge(id); },
+          clearSkipped: () => { authStorage.remove('skipped'); set({ skipped: false }); },
+          activateOwner: (id) => {
+            activeSyncUserId = id;
+            activateLocalOwner(id, mergeChangedAccount);
+          },
+          queueMergeSync: (id) => { void queueSync(id); },
+        });
+        set({
+          session: newSession,
+          user: newSession?.user ?? null,
+          loading: false,
+          syncStatus: previousUserId === userId ? get().syncStatus : 'offline',
+          syncError: get().syncError,
+        });
+        return;
+      }
+      // A session surfacing while the local owner is still guest (missed
+      // SIGNED_IN) inherits guest progress before account activation.
+      let mergeChangedAccount = false;
+      let mergedGuestHere = false;
+      if (userId && (getLocalDataOwner() === 'guest' || hasGuestMergeJournal())) {
+        mergeChangedAccount = attemptGuestProgressMerge(userId);
+        mergedGuestHere = true;
+        authStorage.remove('skipped');
+        set({ skipped: false });
+      }
       activeSyncUserId = userId;
-      activateLocalOwner(userId);
+      activateLocalOwner(userId, mergeChangedAccount);
       set({
         session: newSession,
         user: newSession?.user ?? null,
@@ -257,11 +396,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           : 'idle',
         syncError: userId ? get().syncError : null,
       });
-      if (event === 'SIGNED_IN' && userId) void queueSync(userId, true);
+      if (userId && mergedGuestHere) void queueSync(userId);
     });
   },
 
   signUp: async (email, password, username) => {
+    if (!supabaseConfigured) return { error: notConfiguredError() };
     set({ loading: true });
     try {
       const { error } = await supabase.auth.signUp({
@@ -280,6 +420,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   signIn: async (emailOrUsername, password) => {
+    if (!supabaseConfigured) return { error: notConfiguredError() };
     set({ loading: true });
     try {
       const identifier = emailOrUsername.trim();
@@ -311,6 +452,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   signInWithGoogle: async () => {
+    if (!supabaseConfigured) return { error: notConfiguredError() };
     set({ loading: true });
     try {
       const googleEnabled = await isGoogleProviderEnabled();
@@ -371,10 +513,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   signOut: async () => {
+    if (get().skipped) {
+      // Guest mode: never queue account sync, never global sign-out.
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+      activeSyncUserId = null;
+      set({ user: null, session: null, syncStatus: 'idle', syncError: null });
+      return { error: null };
+    }
     set({ loading: true });
     try {
       if (activeSyncUserId) {
-        const synced = await queueSync(activeSyncUserId, false);
+        const synced = await queueSync(activeSyncUserId);
         if (!synced) return { error: signOutSyncError() };
       }
       const { error } = await supabase.auth.signOut();
@@ -391,11 +540,24 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  skip: () => {
-    activeSyncUserId = null;
-    activateLocalOwner(null);
-    authStorage.set('skipped', true);
-    set({ skipped: true });
+  skip: async () => {
+    // A guest period gets an epoch so its progress merges exactly once.
+    ensureGuestEpoch();
+    await performGuestSkip({
+      signOut: (options) => supabase.auth.signOut(options),
+      cancelSync: () => {
+        syncGeneration++;
+        activeSyncUserId = null;
+        if (syncTimeout) clearTimeout(syncTimeout);
+        syncTimeout = null;
+      },
+      activateGuestOwner: () => activateLocalOwner(null),
+      applyGuestState: () => {
+        authStorage.set('skipped', true);
+        set({ user: null, session: null, skipped: true, syncStatus: 'idle', syncError: null });
+      },
+      logError: (error) => console.error('Guest skip local sign-out failed:', error),
+    });
   },
 
   resetSkip: () => {
@@ -405,7 +567,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   retrySync: async () => {
     const userId = get().user?.id;
-    if (userId) await queueSync(userId, true);
+    if (shouldSync({ skipped: get().skipped, userId: userId ?? null, activeSyncUserId })) {
+      const mergeChangedAccount = attemptGuestProgressMerge(userId as string);
+      if (mergeChangedAccount) activateLocalOwner(userId as string, true);
+      await queueSync(userId as string);
+    }
   },
 }));
 
@@ -415,7 +581,8 @@ useStreakStore.subscribe(() => {
 
 AppState.addEventListener('change', (state) => {
   if (state === 'active') {
-    const userId = useAuthStore.getState().user?.id;
-    if (userId) void queueSync(userId, true);
+    const { user, skipped } = useAuthStore.getState();
+    const userId = user?.id ?? null;
+    if (shouldSync({ skipped, userId, activeSyncUserId })) void queueSync(userId as string);
   }
 });

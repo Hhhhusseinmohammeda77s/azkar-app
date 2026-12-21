@@ -24,6 +24,7 @@ import { useStreakStore } from '@/store/useStreakStore';
 import { useCustomGroupsStore } from '@/store/useCustomGroupsStore';
 import { useReaderStore } from '@/store/useReaderStore';
 import { useAuthStore } from '@/store/useAuthStore';
+import { supabaseConfigured, SUPABASE_NOT_CONFIGURED_MESSAGE } from '@/utils/supabase';
 import {
   clearNotificationIgnoreState, getHabitSuggestion, getNotificationPermissionState,
   requestNotificationPermission,
@@ -968,6 +969,7 @@ const SettingsScreen = () => {
   const authLoading = useAuthStore((s) => s.loading);
   const syncStatus = useAuthStore((s) => s.syncStatus);
   const syncError = useAuthStore((s) => s.syncError);
+  const guestMergeError = useAuthStore((s) => s.guestMergeError);
   const { status: updateStatus, errorMessage: updateErrorMessage, checkForUpdates, applyUpdate } = useUpdates();
 
   const confirm = useCallback((title: string, message: string, actionLabel: string, action: () => void) => {
@@ -1060,6 +1062,8 @@ const SettingsScreen = () => {
                 : syncStatus === 'syncing' ? 'جارٍ رفع البيانات…'
                 : 'المزامنة غير متاحة حاليًا — بياناتك محفوظة على هذا الجهاز.'}
             </Text>
+            {!supabaseConfigured && <Text style={styles.hint}>{SUPABASE_NOT_CONFIGURED_MESSAGE}</Text>}
+            {guestMergeError && <Text style={styles.hint}>{guestMergeError}</Text>}
             {syncError && (
               <ChoicePill label="إعادة محاولة المزامنة"
                 accessibilityLabel={`إعادة محاولة المزامنة: ${syncError}`}
@@ -1080,8 +1084,11 @@ const SettingsScreen = () => {
             <Text style={styles.hint}>
               بياناتك محفوظة على هذا الجهاز فقط؛ حذف التطبيق يزيلها ما لم تصدّر نسخة احتياطية أو تنشئ حسابًا للمزامنة. كل إعدادات هذه الشاشة تعمل كاملة دون حساب.
             </Text>
+            {!supabaseConfigured && <Text style={styles.hint}>{SUPABASE_NOT_CONFIGURED_MESSAGE}</Text>}
+            {guestMergeError && <Text style={styles.hint}>{guestMergeError}</Text>}
             <ChoicePill label="إنشاء حساب أو تسجيل دخول للمزامنة"
               accessibilityLabel="إنشاء حساب أو تسجيل دخول لمزامنة بياناتك، وهو اختياري"
+              disabled={!supabaseConfigured}
               onPress={resetSkip} />
           </View>
         )}

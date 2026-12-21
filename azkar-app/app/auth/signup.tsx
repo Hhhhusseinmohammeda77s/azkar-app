@@ -17,6 +17,7 @@ import { spacing, radius, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useAuthStore } from '@/store/useAuthStore';
 import { arabicAuthErrorMessage } from '@/utils/authCallback';
+import { supabaseConfigured, SUPABASE_NOT_CONFIGURED_MESSAGE } from '@/utils/supabase';
 
 const SignupScreen = () => {
   const { colors, glassStyles, createStyles, fontScale, reduceMotion } = useAppTheme();
@@ -32,6 +33,7 @@ const SignupScreen = () => {
   const [secureText, setSecureText] = useState(true);
 
   const handleSignup = async () => {
+    if (!supabaseConfigured) { setErrorMsg(SUPABASE_NOT_CONFIGURED_MESSAGE); return; }
     if (!username.trim() || !email.trim() || !password.trim()) {
       setErrorMsg('يرجى ملء جميع الحقول المطلوبة');
       return;
@@ -79,6 +81,12 @@ const SignupScreen = () => {
           entering={reduceMotion ? undefined : FadeInDown.delay(200).springify().damping(15)}
           style={[styles.formCard, glassStyles.glassPanelLg]}
         >
+          {!supabaseConfigured && (
+            <View style={styles.errorContainer}>
+              <Ionicons accessible={false} name="alert-circle" size={18} color={colors.danger} />
+              <Text style={styles.errorText}>{SUPABASE_NOT_CONFIGURED_MESSAGE}</Text>
+            </View>
+          )}
           {errorMsg && (
             <View style={styles.errorContainer}>
               <Ionicons accessible={false} name="alert-circle" size={18} color={colors.danger} />
@@ -124,6 +132,19 @@ const SignupScreen = () => {
           {/* كلمة المرور */}
           <Text style={styles.inputLabel}>كلمة المرور</Text>
           <View style={styles.inputContainer}>
+            <Ionicons accessible={false} name="lock-closed-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
+            <TextInput
+              style={styles.input}
+              placeholder="كلمة المرور"
+              placeholderTextColor={colors.textSecondary}
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry={secureText}
+              autoCapitalize="none"
+              autoCorrect={false}
+              accessibilityLabel="كلمة المرور"
+              accessibilityHint="ستة أحرف على الأقل"
+            />
             <Pressable
               onPress={() => setSecureText(!secureText)}
               style={styles.visibilityButton}
@@ -138,19 +159,6 @@ const SignupScreen = () => {
                 style={styles.eyeIcon}
               />
             </Pressable>
-            <TextInput
-              style={styles.input}
-              placeholder="كلمة المرور"
-              placeholderTextColor={colors.textSecondary}
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry={secureText}
-              autoCapitalize="none"
-              autoCorrect={false}
-              accessibilityLabel="كلمة المرور"
-              accessibilityHint="ستة أحرف على الأقل"
-            />
-            <Ionicons accessible={false} name="lock-closed-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
           </View>
           <Text style={styles.fieldHint}>ستة أحرف على الأقل</Text>
 
@@ -162,8 +170,9 @@ const SignupScreen = () => {
               loading && { opacity: 0.7 },
             ]}
             onPress={handleSignup}
-            disabled={loading}
+            disabled={!supabaseConfigured || loading}
             accessibilityRole="button"
+            accessibilityState={{ disabled: !supabaseConfigured || loading }}
           >
             {loading ? (
               <ActivityIndicator color={colors.background} />

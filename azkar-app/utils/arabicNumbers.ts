@@ -13,7 +13,9 @@ export const formatArabicNumber = (value: number): string =>
 
 /** نسبة غير ملتبسة الاتجاه: «٥٧ بالمئة» بدل علامة قد تُقرأ معكوسة. */
 export const formatPercentArabic = (value: number): string =>
-  `${formatArabicNumber(Math.round(value))} بالمئة`;
+  // «٠» وحدها تُرسم نقطة صغيرة في Cairo فتُقرأ غائبة («اكتمل · بالمئة»
+  // في جولة المكتبة)؛ الصفر كلمةً لا يلتبس.
+  Math.round(value) === 0 ? 'صفر بالمئة' : `${formatArabicNumber(Math.round(value))} بالمئة`;
 
 /** كسر بصيغة كلامية «٣ من ٧» بدل شرطة مائلة تُقرأ معكوسة في RTL. */
 export const formatFractionArabic = (current: number, total: number): string =>

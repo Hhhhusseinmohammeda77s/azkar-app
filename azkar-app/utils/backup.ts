@@ -20,6 +20,8 @@ import { isDayChain } from './settingsUx.ts';
 
 // Import dynamically to avoid circular dependency — load once at module init
 let builtinCategoryTitlesCache: Set<string> | null = null;
+let builtinCategoryCanonicalCache: Map<string, string> | null = null;
+let builtinGroupCategoriesCache: Map<string, readonly string[]> | null = null;
 let builtinGroupIdsCache: Set<string> | null = null;
 
 // Type declaration for test mock
@@ -85,10 +87,53 @@ const getBuiltinGroupIds = (): Set<string> => {
   return builtinGroupIdsCache;
 };
 
+// 38-2: خريطة مقنّن→عنوان قانوني. المرجع المستورَد يُخزَّن بالعنوان
+// المدمج نفسه لا بصيغة الملف (تشكيل/همزة/محرف اتجاه)، فتصبح فحوص
+// التكرار الحرفية صحيحة ويطابق المرجع الفئة فعليًا عند العرض.
+const getBuiltinCategoryCanonical = (): Map<string, string> => {
+  if (builtinCategoryCanonicalCache) return builtinCategoryCanonicalCache;
+  let ATHKAR_GROUPS: any;
+  if (globalThis.ATHKAR_GROUPS_MOCK) {
+    ATHKAR_GROUPS = globalThis.ATHKAR_GROUPS_MOCK;
+  } else {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const mod = require('@/constants/groups');
+      ATHKAR_GROUPS = mod.ATHKAR_GROUPS;
+    } catch {
+      throw new Error('Builtin category titles not initialized. In tests, call initializeBuiltinDataForTests() first.');
+    }
+  }
+  const canonical = new Map<string, string>();
+  for (const group of ATHKAR_GROUPS) {
+    for (const cat of group.categories) {
+      const normalized = normalizeTitleForBackup(cat);
+      if (!canonical.has(normalized)) canonical.set(normalized, cat);
+    }
+  }
+  builtinCategoryCanonicalCache = canonical;
+  builtinGroupCategoriesCache = new Map(
+    ATHKAR_GROUPS.map((g: { id: string; categories: readonly string[] }) => [g.id, g.categories]),
+  );
+  return canonical;
+};
+
+const getBuiltinGroupCategories = (): Map<string, readonly string[]> => {
+  if (!builtinGroupCategoriesCache) getBuiltinCategoryCanonical();
+  return builtinGroupCategoriesCache!;
+};
+
+/** يعيد العنوان القانوني للمرجع أو يرفض النسخة إن لم يكن فئة مدمجة. */
+function canonicalizeCategoryRef(refStr: string): string {
+  const canonical = getBuiltinCategoryCanonical().get(normalizeTitleForBackup(refStr));
+  if (!canonical) fail();
+  return canonical;
+}
+
 // For production (Expo Metro): use the require-based getters above
 // For tests (Node.js ES modules): call this function to pre-populate caches
 export const initializeBuiltinDataForTests = async (): Promise<void> => {
-  if (builtinCategoryTitlesCache && builtinGroupIdsCache) return;
+  if (builtinCategoryTitlesCache && builtinGroupIdsCache && builtinCategoryCanonicalCache) return;
   // Use relative import with .ts extension for Node.js ES modules
   // TypeScript is configured with allowImportingTsExtensions
   const { ATHKAR_GROUPS } = await import('../constants/groups.ts');
@@ -110,6 +155,17 @@ export const initializeBuiltinDataForTests = async (): Promise<void> => {
     }
   }
   builtinCategoryTitlesCache = titles;
+  const canonical = new Map<string, string>();
+  for (const group of ATHKAR_GROUPS) {
+    for (const cat of group.categories) {
+      const normalized = normalize(cat);
+      if (!canonical.has(normalized)) canonical.set(normalized, cat);
+    }
+  }
+  builtinCategoryCanonicalCache = canonical;
+  builtinGroupCategoriesCache = new Map(
+    ATHKAR_GROUPS.map((g) => [g.id, g.categories as readonly string[]]),
+  );
   builtinGroupIdsCache = new Set(ATHKAR_GROUPS.map((g: { id: string }) => g.id));
 };
 
@@ -592,11 +648,12 @@ function rebuildCustomGroups(value: unknown): CustomGroupsBackupData {
     const refSet = new Set<string>();
     const rebuiltRefs = categoryRefs.map((ref: unknown) => {
       const refStr = requireString(ref, MAX_TITLE_LENGTH);
-      if (refSet.has(refStr)) fail();
-      refSet.add(refStr);
-      // Validate it's a built-in category name
-      if (!getBuiltinCategoryTitles().has(normalizeTitleForBackup(refStr))) fail();
-      return refStr;
+      // 38-2: التقنين قبل فحص التكرار والتخزين — صيغتان لعنوان واحد
+      // (تشكيل/همزة/محرف اتجاه) تكرارٌ واحد لا مرجعان.
+      const canonical = canonicalizeCategoryRef(refStr);
+      if (refSet.has(canonical)) fail();
+      refSet.add(canonical);
+      return canonical;
     });
 
     return {
@@ -683,7 +740,6 @@ function rebuildCustomGroups(value: unknown): CustomGroupsBackupData {
     const builtinGroupRefs = record.builtinGroupRefs;
     if (!plainObject(builtinGroupRefs)) fail();
     const builtinGroupIds = getBuiltinGroupIds();
-    const builtinCategoryTitles = getBuiltinCategoryTitles();
 
     for (const [groupId, refs] of Object.entries(builtinGroupRefs)) {
       // Validate group ID is a valid built-in group
@@ -693,28 +749,21 @@ function rebuildCustomGroups(value: unknown): CustomGroupsBackupData {
       const refSet = new Set<string>();
       const rebuiltRefs = refs.map((ref: unknown) => {
         const refStr = requireString(ref, MAX_TITLE_LENGTH);
-        if (refSet.has(refStr)) fail();
-        refSet.add(refStr);
-        // Validate it's a built-in category name
-        if (!builtinCategoryTitles.has(normalizeTitleForBackup(refStr))) fail();
-        return refStr;
+        // 38-2: كما في مراجع المجموعات المخصصة — تقنين ثم تكرار/تخزين،
+        // فيُكشف أيضًا تجاوز فحص «يكرر فئة المجموعة نفسها» أدناه.
+        const canonical = canonicalizeCategoryRef(refStr);
+        if (refSet.has(canonical)) fail();
+        refSet.add(canonical);
+        return canonical;
       });
 
-      // Additional validation: prevent refs that duplicate built-in categories in the same group
-      let ATHKAR_GROUPS: any;
-      try {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        const mod = require('@/constants/groups');
-        ATHKAR_GROUPS = mod.ATHKAR_GROUPS;
-      } catch {
-        if (globalThis.ATHKAR_GROUPS_MOCK) {
-          ATHKAR_GROUPS = globalThis.ATHKAR_GROUPS_MOCK;
-        }
-      }
-      const builtinGroup = ATHKAR_GROUPS?.find((g: { id: string; categories: readonly string[] }) => g.id === groupId);
-      if (builtinGroup) {
+      // Additional validation: prevent refs that duplicate built-in categories
+      // in the same group. Refs are canonical by now (38-2), so the literal
+      // comparison catches vocalized/hamza variants too.
+      const ownCategories = getBuiltinGroupCategories().get(groupId);
+      if (ownCategories) {
         for (const ref of rebuiltRefs) {
-          if (builtinGroup.categories.some((c: string) => c === ref)) {
+          if (ownCategories.some((c: string) => c === ref)) {
             fail(); // Ref duplicates a built-in category in the same group
           }
         }

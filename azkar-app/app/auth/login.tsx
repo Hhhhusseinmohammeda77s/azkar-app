@@ -17,7 +17,7 @@ import { spacing, radius, typography, type Colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useAuthStore } from '@/store/useAuthStore';
 import { AUTH_REDIRECT_URL, arabicAuthErrorMessage, isUnconfirmedEmailError } from '@/utils/authCallback';
-import { supabase } from '@/utils/supabase';
+import { supabase, supabaseConfigured, SUPABASE_NOT_CONFIGURED_MESSAGE } from '@/utils/supabase';
 import { toArabicDigits } from '@/utils/arabicNumbers';
 
 const RESEND_COOLDOWN_SECONDS = 60;
@@ -55,6 +55,7 @@ const LoginScreen = () => {
   };
 
   const handleForgotPassword = async () => {
+    if (!supabaseConfigured) { setErrorMsg(SUPABASE_NOT_CONFIGURED_MESSAGE); return; }
     const email = emailOrUser.trim();
     if (!email.includes('@')) {
       setErrorMsg('أدخل بريدك الإلكتروني أعلاه لإرسال رابط إعادة التعيين');
@@ -79,6 +80,7 @@ const LoginScreen = () => {
   };
 
   const handleLogin = async () => {
+    if (!supabaseConfigured) { setErrorMsg(SUPABASE_NOT_CONFIGURED_MESSAGE); return; }
     const identifier = emailOrUser.trim();
     if (!identifier || !password.trim()) {
       setErrorMsg('يرجى ملء جميع الحقول المطلوبة');
@@ -96,7 +98,7 @@ const LoginScreen = () => {
   };
 
   const showResend = unconfirmedEmail !== null && unconfirmedEmail === emailOrUser.trim();
-  const canResend = showResend && !resendLoading && cooldown <= 0 && !loading && !resetLoading && !googleLoading;
+  const canResend = supabaseConfigured && showResend && !resendLoading && cooldown <= 0 && !loading && !resetLoading && !googleLoading;
 
   const handleResend = async () => {
     const email = emailOrUser.trim();
@@ -122,6 +124,7 @@ const LoginScreen = () => {
   };
 
   const handleGoogleSignIn = async () => {
+    if (!supabaseConfigured) { setErrorMsg(SUPABASE_NOT_CONFIGURED_MESSAGE); return; }
     setErrorMsg(null);
     setGoogleLoading(true);
     try {
@@ -177,6 +180,12 @@ const LoginScreen = () => {
           entering={reduceMotion ? undefined : FadeInDown.delay(200).springify().damping(15)}
           style={[styles.formCard, glassStyles.glassPanelLg]}
         >
+          {!supabaseConfigured && (
+            <View style={styles.errorContainer}>
+              <Ionicons accessible={false} name="alert-circle" size={18} color={colors.danger} />
+              <Text style={styles.errorText}>{SUPABASE_NOT_CONFIGURED_MESSAGE}</Text>
+            </View>
+          )}
           {errorMsg && (
             <View style={styles.errorContainer}>
               <Ionicons accessible={false} name="alert-circle" size={18} color={colors.danger} />
@@ -228,6 +237,18 @@ const LoginScreen = () => {
           {/* حقل كلمة المرور */}
           <Text style={styles.inputLabel}>كلمة المرور</Text>
           <View style={styles.inputContainer}>
+            <Ionicons accessible={false} name="lock-closed-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
+            <TextInput
+              style={styles.input}
+              placeholder="كلمة المرور"
+              placeholderTextColor={colors.textSecondary}
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry={secureText}
+              autoCapitalize="none"
+              autoCorrect={false}
+              accessibilityLabel="كلمة المرور"
+            />
             <Pressable
               onPress={() => setSecureText(!secureText)}
               style={styles.visibilityButton}
@@ -242,23 +263,11 @@ const LoginScreen = () => {
                 style={styles.eyeIcon}
               />
             </Pressable>
-            <TextInput
-              style={styles.input}
-              placeholder="كلمة المرور"
-              placeholderTextColor={colors.textSecondary}
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry={secureText}
-              autoCapitalize="none"
-              autoCorrect={false}
-              accessibilityLabel="كلمة المرور"
-            />
-            <Ionicons accessible={false} name="lock-closed-outline" size={18} color={colors.textSecondary} style={styles.inputIcon} />
           </View>
 
           <Pressable
             onPress={handleForgotPassword}
-            disabled={resetLoading || loading || resendLoading}
+            disabled={!supabaseConfigured || resetLoading || loading || resendLoading}
             style={styles.forgotPasswordButton}
             accessibilityRole="button"
           >
@@ -275,8 +284,9 @@ const LoginScreen = () => {
               loading && { opacity: 0.7 },
             ]}
             onPress={handleLogin}
-            disabled={loading || resendLoading}
+            disabled={!supabaseConfigured || loading || resendLoading}
             accessibilityRole="button"
+            accessibilityState={{ disabled: !supabaseConfigured || loading || resendLoading }}
           >
             {loading ? (
               <ActivityIndicator color={colors.background} />
@@ -309,7 +319,7 @@ const LoginScreen = () => {
               pressed && { backgroundColor: colors.surfaceHighlight },
             ]}
             onPress={handleGoogleSignIn}
-            disabled={loading || resetLoading || googleLoading || resendLoading}
+            disabled={!supabaseConfigured || loading || resetLoading || googleLoading || resendLoading}
           >
             {googleLoading ? (
               <ActivityIndicator color={colors.secondary} />

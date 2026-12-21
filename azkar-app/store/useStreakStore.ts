@@ -110,6 +110,8 @@ interface StreakState {
   graceNoticeFor: string | null;
   repairedYesterdayDates: string[];
   totalAthkarCount: number;
+  // إيصالات دمج فترات ضيف في هذا الحساب: مجموع العدّات يُضاف مرة واحدة.
+  guestMergeReceipts: string[];
 
   markCategoryComplete: (category: 'morning' | 'evening' | 'sleep', date: string) => void;
   unmarkCategoryComplete: (category: 'morning' | 'evening' | 'sleep', date: string) => void;
@@ -160,6 +162,7 @@ interface PersistedStreakData {
   graceNoticeFor?: string | null;
   repairedYesterdayDates?: string[];
   totalAthkarCount?: number;
+  guestMergeReceipts?: string[];
 }
 
 const loadFromStorage = (): PersistedStreakData =>
@@ -180,6 +183,7 @@ export const useStreakStore = create<StreakState>((set, get) => {
       graceNoticeFor: state.graceNoticeFor,
       repairedYesterdayDates: state.repairedYesterdayDates,
       totalAthkarCount: state.totalAthkarCount,
+      guestMergeReceipts: state.guestMergeReceipts,
     });
   };
 
@@ -198,6 +202,7 @@ export const useStreakStore = create<StreakState>((set, get) => {
     graceNoticeFor: initialSavedData.graceNoticeFor ?? null,
     repairedYesterdayDates: initialSavedData.repairedYesterdayDates ?? [],
     totalAthkarCount: initialSavedData.totalAthkarCount ?? 0,
+    guestMergeReceipts: initialSavedData.guestMergeReceipts ?? [],
 
     checkStreakOnAppOpen: () => {
       const today = getTodayString();
@@ -455,6 +460,7 @@ export const useStreakStore = create<StreakState>((set, get) => {
         graceNoticeFor: null,
         repairedYesterdayDates: [],
         totalAthkarCount: 0,
+        guestMergeReceipts: [],
       });
       persist(get());
     },
@@ -471,6 +477,7 @@ export const useStreakStore = create<StreakState>((set, get) => {
         graceNoticeFor: saved.graceNoticeFor ?? null,
         repairedYesterdayDates: saved.repairedYesterdayDates ?? [],
         totalAthkarCount: saved.totalAthkarCount ?? 0,
+        guestMergeReceipts: saved.guestMergeReceipts ?? [],
       });
       persist(get());
     },
@@ -488,6 +495,8 @@ export const useStreakStore = create<StreakState>((set, get) => {
         graceNoticeFor: null,
         repairedYesterdayDates: data.repairedYesterdayDates,
         totalAthkarCount: data.totalAthkarCount,
+        // إيصالات دمج الضيف ليست في النسخة الاحتياطية ولا تُمحى باستيرادها.
+        guestMergeReceipts: get().guestMergeReceipts,
       });
       persist(get());
     },
