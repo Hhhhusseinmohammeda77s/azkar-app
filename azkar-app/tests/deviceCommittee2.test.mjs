@@ -39,9 +39,9 @@ test('over-flips reverted: now-actions, manage button, slider label', () => {
   assert.match(styleBlock(group, 'manageButton'), /right: spacing\.sm/);
   assert.ok(!styleBlock(group, 'manageButton').includes('end:'));
   const settings = read('app/(tabs)/settings.tsx');
-  const slider = settings.match(/sliderLabel: \{([^}]*)\}/)[1];
-  assert.ok(!slider.includes('alignSelf'), 'sliderLabel back to parent-centered');
-  assert.ok(!slider.includes('textAlign'));
+  // عنوان المنزلق القديم زال مع إعادة التصميم؛ لا محاذاة فيزيائية يسارًا أصلاً.
+  assert.ok(!settings.includes('sliderLabel'));
+  assert.ok(!settings.includes("textAlign: 'left'"));
 });
 
 // ─── GroupCard: ارتفاع وشبكة وبطاقة مخصصة ٣٢٠ ───
@@ -113,7 +113,8 @@ test('validation messages use word/eastern numerals, no western leftovers', () =
   assert.ok(!read('components/features/ZekrEditModal.tsx').includes('بين 1 و 1000'));
   assert.ok(read('components/features/ZekrEditModal.tsx').includes('بين ١ و ١٠٠٠'));
   assert.ok(read('components/ui/StreakWidget.tsx').includes('آخر ٢٨ يومًا'));
-  assert.ok(read('app/(tabs)/settings.tsx').includes('مثل ٠٥:٣٠'));
+  // تلميح إدخال الوقت النصي زال مع منتقي النظام؛ الأوقات المعروضة مشرقية كاملة.
+  assert.ok(read('app/(tabs)/settings.tsx').includes('formatTimeArabic'));
 });
 
 // ─── writingDirection حقول النوافذ ───

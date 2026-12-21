@@ -3,6 +3,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createMMKV } from 'react-native-mmkv';
+import { isDayChain, moveMomentBoundary, MIN_MOMENT_MINUTES } from './settingsUx';
 
 export type Moment = 'morning' | 'day' | 'evening' | 'night';
 export type MomentWindow = [string, string];
@@ -67,28 +68,14 @@ const parseTime = (time: string): number => {
 const isValidWindow = (value: unknown): value is MomentWindow =>
   Array.isArray(value) && value.length === 2 && isTime(value[0]) && isTime(value[1]) && value[0] !== value[1];
 
-/** Check contiguity and full 24-hour coverage, including the midnight wrap.
- * The four windows must form ONE sorted chain: each window's end equals the
- * next window's start (wrapping past midnight). The old check only asked
- * that each end match SOME start, which accepted overlapping windows —
- * e.g. day 11:00–04:00 alongside evening 15:30–21:00 and night 21:00–04:00 —
- * and then getCurrentMoment reported 'day' at 16:00 and 22:00, so the
- * evening and night wards could never become current. */
-const isContinuousDay = (windows: MomentWindows): boolean => {
-  const entries = (Object.values(windows) as MomentWindow[]).map(([start, end]) => ({
-    start: parseTime(start),
-    end: parseTime(end),
-  }));
-  if (entries.some(({ start, end }) => start === end)) return false;
-  const starts = entries.map((entry) => entry.start);
-  if (new Set(starts).size !== 4) return false;
-  const sorted = [...entries].sort((a, b) => a.start - b.start);
-  for (let i = 0; i < sorted.length; i++) {
-    const next = sorted[(i + 1) % sorted.length]!;
-    if (sorted[i]!.end !== next.start) return false;
-  }
-  return true;
-};
+/** Full 24-hour coverage with no overlap, in the DECLARED moment order.
+ * Single source of truth: isDayChain in settingsUx (declared chain +
+ * durations summing to exactly 1440). The previous local check sorted the
+ * windows first, which accepted permuted labels and picker jumps across a
+ * neighbour's boundary — overlapping windows where evening/night could
+ * never become current. No 30-minute minimum here: a legacy short window
+ * stays readable and fixable in the editor instead of being discarded. */
+const isContinuousDay = isDayChain;
 
 export function getMomentWindows(): MomentWindows {
   const saved = storage.getString(WINDOWS_KEY);
@@ -133,6 +120,18 @@ export function setMomentWindows(windows: Partial<MomentWindows>): void {
   }
   if (!isContinuousDay(next)) {
     throw new Error('يجب أن تغطي نوافذ اللحظات اليوم كاملاً دون فجوات أو تداخل.');
+  }
+  storage.set(WINDOWS_KEY, JSON.stringify(next));
+  cachedWindowsJson = undefined;
+}
+
+/** تحريك حدّ مشترك ذرّيًا (إصلاح محرر النوافذ): بداية لحظة ونهاية سابقتها
+ *  — أو نهايتها وبداية لاحقتها — يتحركان في كتابة واحدة، فلا يرفض المحرك
+ *  كل تغيير كما كان يفعل مع الخانات المستقلة. يرفض بصوت إن كسر الحد الأدنى. */
+export function setMomentBoundary(moment: Moment, bound: 'start' | 'end', minutes: number): void {
+  const next = moveMomentBoundary(getMomentWindows(), moment, bound, minutes);
+  if (!next) {
+    throw new Error(`لا يمكن تقصير أي لحظة عن ${MIN_MOMENT_MINUTES} دقيقة — حرّك الحدّ الآخر أولاً.`);
   }
   storage.set(WINDOWS_KEY, JSON.stringify(next));
   cachedWindowsJson = undefined;

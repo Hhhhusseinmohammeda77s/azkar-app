@@ -54,11 +54,11 @@ test('no row-reverse anywhere: row already starts at the right under forceRTL', 
   assert.deepEqual(offenders, []);
 });
 
-test('settings: textAlign right survives only on the paste TextInput', () => {
+test('settings: no physical textAlign right (paste input is auto now)', () => {
+  // إعادة تصميم الإعدادات: حتى خانة اللصق صارت auto — لا يمين فيزيائي أصلاً.
   const lines = read('app/(tabs)/settings.tsx').split('\n')
     .filter((line) => line.includes("textAlign: 'right'"));
-  assert.equal(lines.length, 1);
-  assert.match(lines[0], /importInput/);
+  assert.equal(lines.length, 0);
 });
 
 test('dashboard/weekly: no flex-end-as-right or left-aligned Arabic text', () => {
@@ -103,8 +103,11 @@ test('reader header: mode button shows mode name only, tighter padding', () => {
 });
 
 // ─── هيكل: فيض ٣٢٠ ───
-test('320dp guards: time input fixed width, auth input can shrink, tab label lineHeight', () => {
-  assert.match(read('app/(tabs)/settings.tsx'), /width: 76, minWidth: 64, flexShrink: 1/);
+test('320dp guards: time button wraps, auth input can shrink, tab label lineHeight', () => {
+  // حقل الوقت النصي استُبدل بزر منتقي نظامي؛ حرّاس ٣٢٠ الآن الالتفاف والهدف ٤٨.
+  const settings = read('app/(tabs)/settings.tsx');
+  assert.match(settings, /timeButton: \{[\s\S]*?minHeight: 48, minWidth: 88/);
+  assert.match(settings, /boundControls: \{ direction: 'rtl', flexDirection: 'row', flexWrap: 'wrap'/);
   for (const rel of ['app/auth/login.tsx', 'app/auth/signup.tsx']) {
     assert.match(read(rel), /input: \{\s*\n\s*flex: 1,\s*\n\s*minWidth: 0,/, rel);
   }

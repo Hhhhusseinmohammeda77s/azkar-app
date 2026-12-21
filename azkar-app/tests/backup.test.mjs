@@ -214,6 +214,9 @@ const invalidCases = [
   { ...v2, localFontOverrides: { 'custom-123-abc': 12 } },
   { ...v2, searchHistory: [42] },
   { ...v2, customAthkar: { 'custom-123-abc': { ...zekr, zekr: 42 } } },
+  { ...v2, customAthkar: { 'custom-123-abc': { ...zekr, zekr: '   ' } } },
+  { ...v2, customAthkar: { 'custom-123-abc': { ...zekr, category: '' } } },
+  { ...v2, editedAthkar: { 'json-test-0': { zekr: '' } } },
   { ...v2, editedAthkar: { 'json-test-0': { unknown: 'not in schema' } } },
 ];
 for (const [index, value] of invalidCases.entries()) {

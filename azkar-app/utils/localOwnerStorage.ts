@@ -67,6 +67,25 @@ export const saveOwnedString = (
   storage.set(getOwnedStorageKey(key), value);
 };
 
+/** كتابة/حذف بمالك ملتقط قبل await: تبديل حساب أثناء الانتظار لا ينقل
+ *  لقطة صاحبها إلى مفتاح الحساب الجديد (طبقة ٣). */
+export const saveOwnedStringFor = (
+  storage: { set: (key: string, value: string) => void },
+  ownerId: string,
+  key: string,
+  value: string
+): void => {
+  storage.set(`owner:${ownerId}:${key}`, value);
+};
+
+export const removeOwnedValueFor = (
+  storage: { remove: (key: string) => void },
+  ownerId: string,
+  key: string
+): void => {
+  storage.remove(`owner:${ownerId}:${key}`);
+};
+
 export const saveOwnedValue = (
   storage: { set: (key: string, value: string) => void; remove: (key: string) => void },
   key: string,

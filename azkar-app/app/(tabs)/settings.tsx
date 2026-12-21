@@ -1,363 +1,724 @@
-// app/settings.tsx
-import React, { useCallback, useState, useEffect } from 'react';
+// app/(tabs)/settings.tsx — «غرفة ضبط اليوم» بتعديلات الجولة ٣:
+// رأس «الآن» صادق، «اقرأ براحتك» أولاً، «يومك وتذكيراتك» بشريط يوم خطي
+// وصفوف حالة حقيقية، «حسابك وبياناتك» أخيرًا (للزائر: بياناتك على هذا الجهاز).
+// بوابة الصدق: كل عنصر يقول حقيقته كاملة حيث يقف؛ لا «قريباً» ولا مرآة يدوية.
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, Switch, Pressable, TextInput, Alert, Platform, ActivityIndicator, Share,
+  AccessibilityInfo, Alert, AppState, Linking, Platform, Pressable, ScrollView,
+  Share, StyleSheet, Switch, Text, TextInput, View, ActivityIndicator,
 } from 'react-native';
 import Slider from '@react-native-community/slider';
+import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { useSharedValue, useAnimatedStyle, withTiming, interpolateColor } from 'react-native-reanimated';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import { spacing, radius, typography, type Colors } from '@/constants/theme';
+import { createMMKV } from 'react-native-mmkv';
+import { momentPalettes, radius, spacing, typography, type Colors, type ThemeChoice } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { useCustomZekrStore } from '@/store/useCustomZekrStore';
 import { usePreferenceStore } from '@/store/usePreferenceStore';
 import { useTasbeehStore } from '@/store/useTasbeehStore';
 import { useStreakStore } from '@/store/useStreakStore';
-import { requestNotificationPermission, clearNotificationIgnoreState, getHabitSuggestion } from '@/hooks/useNotifications';
-import type { NotificationSettings } from '@/types/athkar';
-import { useAuthStore } from '@/store/useAuthStore';
 import { useCustomGroupsStore } from '@/store/useCustomGroupsStore';
 import { useReaderStore } from '@/store/useReaderStore';
+import { useAuthStore } from '@/store/useAuthStore';
+import {
+  clearNotificationIgnoreState, getHabitSuggestion, getNotificationPermissionState,
+  requestNotificationPermission,
+} from '@/hooks/useNotifications';
+import { markWardCountedToday, readIgnoreState } from '@/utils/notificationState';
+import type { NotificationSettings } from '@/types/athkar';
 import { useUpdates } from '@/hooks/useUpdates';
 import UpdateCheckRow from '@/components/ui/UpdateCheckRow';
 import { useToast } from '@/components/ui/Toast';
-import { createMMKV } from 'react-native-mmkv';
-import { getOwnedStorageKey } from '@/utils/localOwnerStorage';
+import { getLocalDataOwner, getOwnedStorageKey, loadOwnedString, removeOwnedValue, removeOwnedValueFor, saveOwnedString, saveOwnedStringFor } from '@/utils/localOwnerStorage';
 import { SEARCH_HISTORY_KEY } from '@/utils/searchHistoryStorage';
 import { pluralize } from '@/utils/pluralize';
 import { toArabicDigits } from '@/utils/arabicNumbers';
-import { DEFAULT_MOMENT_WINDOWS, getMomentLabel, getMomentWindows, setMomentWindows, setNightModeOverride, useMomentSettings, type Moment } from '@/utils/moments';
+import {
+  DEFAULT_MOMENT_WINDOWS, setMomentBoundary, setMomentWindows,
+  setNightModeOverride, useMomentClock, useMomentSettings,
+} from '@/utils/moments';
+import {
+  FONT_MAX, FONT_MIN, MOMENT_LABELS, MOMENT_ORDER, clampFontSize, daySegments,
+  describeOccurrence, diffLine, formatTimeArabic, formatWindowArabic, momentAtMinutes,
+  nextArrivingReminder, nextMoment, parseTimeToMinutes, reminderState, stepFontSize,
+  type Moment, type PermissionState, type ReminderInput,
+} from '@/utils/settingsUx';
+import { READER_MODES, localDayString, readerGenerationOf, resolveReaderMode, type ReaderMode } from '@/utils/readerMode';
 import { createBackup, restoreParsedBackup, RestoreFailedError } from '@/utils/restoreBackup';
 import { InvalidBackupError, parseBackup, type ParsedBackup } from '@/utils/backup';
 
-type Windows = ReturnType<typeof getMomentWindows>;
-type TimeMethod = 'clock' | 'habit' | 'prayer';
-const moments = ['morning', 'day', 'evening', 'night'] as const;
-const fallbackLabels = { morning: 'الصباح', day: 'النهار', evening: 'المساء', night: 'الليل' };
+const metaStorage = createMMKV({ id: 'settings-ux-meta' });
+// لقطة ما قبل الاستيراد تحمل بيانات صاحبها كاملة: مفاتيحها معزولة بالمالك
+// كسائر المخازن، فلا يرثها حساب آخر على الجهاز نفسه ولا يستعيدها.
+const LAST_EXPORT_KEY = 'lastBackupExportAt';
+const PRE_IMPORT_KEY = 'preImportSnapshot';
+const PRE_IMPORT_AT_KEY = 'preImportSnapshotAt';
+// لقطة معلّقة أثناء الاستيراد: لا تحلّ محل لقطة التراجع السابقة إلا بعد
+// نجاح الاستيراد (أو فشلٍ مع تراجع فاشل)، فاستيراد فاشل بتراجع ناجح لا
+// يمحو تراجعًا سابقًا صالحًا. إن مات التطبيق وسط الاستيراد بقيت المعلّقة
+// ورُقّيت عند فتح الشاشة — هي بالضبط حالة ما قبل الاستيراد المطلوب التراجع لها.
+const PRE_IMPORT_PENDING_KEY = 'preImportSnapshotPending';
+const PRE_IMPORT_PENDING_AT_KEY = 'preImportSnapshotPendingAt';
 
-// Stream F has only a declaration stub. Stream B supplies the runtime at merge.
-// These windows are fallback-only defaults; the engine owns the real values.
-function readWindows(): Windows {
-  try {
-    return getMomentWindows();
-  } catch {
-    return { morning: ['05:00', '11:00'], day: ['11:00', '15:00'], evening: ['15:00', '19:00'], night: ['19:00', '05:00'] };
-  }
-}
-
-function momentLabel(moment: Moment) {
-  try { return getMomentLabel(moment); } catch { return fallbackLabels[moment]; }
-}
-
-function hhmm(hour: number, minute: number) {
-  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-}
-
-// ─── مكون اختيار الوقت ──────────────────────────
-interface TimePickerInputProps {
-  hour: number;
-  minute: number;
-  onChangeTime: (hour: number, minute: number) => void;
-  enabled: boolean;
-}
-
-const TimePickerInput: React.FC<TimePickerInputProps> = React.memo(
-  ({ hour, minute, onChangeTime, enabled }) => {
-    const { colors, createStyles } = useAppTheme();
-    const styles = createStyles(createScreenStyles);
-    const isPm = hour >= 12;
-    const h12 = hour % 12 === 0 ? 12 : hour % 12;
-    const formattedTime = `${String(h12).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-    const [text, setText] = useState(formattedTime);
-
-    // مزامنة النص الداخلي عند تغير الوقت خارجياً
-    useEffect(() => {
-      setText(formattedTime);
-    }, [formattedTime]);
-
-    const handleEndEditing = useCallback(() => {
-      const match = text.match(/^(\d{1,2}):(\d{2})$/);
-      if (match) {
-        const hVal = parseInt(match[1], 10);
-        const mVal = parseInt(match[2], 10);
-        if (hVal >= 1 && hVal <= 12 && mVal >= 0 && mVal <= 59) {
-          // التحويل إلى نظام 24 ساعة
-          let h24 = hVal;
-          if (isPm) {
-            if (h24 !== 12) h24 += 12;
-          } else {
-            if (h24 === 12) h24 = 0;
-          }
-          onChangeTime(h24, mVal);
-          return;
-        }
-      }
-      setText(formattedTime);
-    }, [text, formattedTime, isPm, onChangeTime]);
-
-    const toggleAmPm = useCallback(() => {
-      if (!enabled) return;
-      let newHour = hour;
-      if (isPm) {
-        newHour = hour - 12;
-      } else {
-        newHour = hour + 12;
-      }
-      onChangeTime(newHour, minute);
-    }, [hour, minute, isPm, enabled, onChangeTime]);
-
-    return (
-      <View style={styles.timePickerContainer}>
-        <TextInput
-          style={[styles.timeInput, !enabled && styles.timeInputDisabled]}
-          value={text}
-          onChangeText={setText}
-          onEndEditing={handleEndEditing}
-          keyboardType="numbers-and-punctuation"
-          editable={enabled}
-          placeholder="12:00"
-          placeholderTextColor={colors.textSecondary}
-          textAlign="center"
-          maxLength={5}
-          accessibilityLabel="الوقت بنظام 12 ساعة"
-          accessibilityHint="أدخل الوقت بصيغة ساعتين ثم دقيقتين، مثل ٠٥:٣٠"
-        />
-        <Pressable
-          style={[
-            styles.ampmButton,
-            !enabled && styles.ampmButtonDisabled,
-            isPm ? styles.ampmButtonPm : styles.ampmButtonAm,
-          ]}
-          onPress={toggleAmPm}
-          disabled={!enabled}
-          accessibilityRole="button"
-          accessibilityLabel={isPm ? 'تغيير الوقت من مساءً إلى صباحًا' : 'تغيير الوقت من صباحًا إلى مساءً'}
-          accessibilityState={{ disabled: !enabled }}
-        >
-          <Text style={styles.ampmText}>{isPm ? 'م' : 'ص'}</Text>
-        </Pressable>
-      </View>
-    );
-  }
-);
-TimePickerInput.displayName = 'TimePickerInput';
-
-const ChoicePill = ({ label, selected = false, disabled = false, onPress }: {
-  label: string; selected?: boolean; disabled?: boolean; onPress?: () => void;
-}) => {
-  const { createStyles } = useAppTheme();
-  const styles = createStyles(createScreenStyles);
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected, disabled }} disabled={disabled}
-      onPress={onPress} style={[styles.choicePill, selected && styles.selectedPill, disabled && styles.disabledPill]}>
-      <Text style={[styles.choiceText, selected && styles.selectedText]}>{label}</Text>
-    </Pressable>
-  );
+const SEGMENT_COLORS: Record<Moment, string> = {
+  morning: momentPalettes.morningDark.primary,
+  day: momentPalettes.dayDark.primary,
+  evening: momentPalettes.eveningDark.secondary,
+  night: '#3B4A63',
 };
 
-const MomentWindowEditor = () => {
-  const { glassStyles, createStyles } = useAppTheme();
-  const styles = createStyles(createScreenStyles);
-  const [windows, setWindows] = useState<Windows>(readWindows);
-  const [retryKey, setRetryKey] = useState(0);
-  const { showToast } = useToast();
-  const storedWindows = useMomentSettings().windows;
-  useEffect(() => { setWindows(storedWindows); }, [storedWindows]);
-
-  function changeBound(moment: Moment, bound: 0 | 1, hour: number, minute: number) {
-    const previous = windows;
-    const pair: [string, string] = [...previous[moment]];
-    pair[bound] = hhmm(hour, minute);
-    try {
-      setMomentWindows({ [moment]: pair });
-      setWindows({ ...previous, [moment]: pair });
-    } catch (error) {
-      setWindows(previous);
-      // Reset the picker draft even when its numeric props have not changed.
-      setRetryKey(key => key + 1);
-      // K4: the revert used to be silent — tell the user why the time was refused.
-      showToast({
-        message: error instanceof Error ? error.message : 'تعذر حفظ هذا الوقت.',
-        variant: 'error',
-      });
-    }
-  }
-
-  return (
-    <View style={[glassStyles.glassPanel, styles.windowEditor]}>
-      {moments.map(moment => (
-        <View key={moment} style={styles.windowRow}>
-          <Text style={styles.windowLabel}>{momentLabel(moment)}</Text>
-          {([0, 1] as const).map(bound => {
-            const [hour, minute] = windows[moment][bound].split(':').map(Number);
-            return (
-              <View key={`${bound}-${retryKey}`} style={styles.windowBound}>
-                <Text style={styles.hint}>{bound === 0 ? 'من' : 'إلى'}</Text>
-                <TimePickerInput hour={hour} minute={minute} enabled
-                  onChangeTime={(h, m) => changeBound(moment, bound, h, m)} />
-              </View>
-            );
-          })}
-        </View>
-      ))}
-    </View>
-  );
-};
-
-// ─── مكون صف الإشعار ─────────────────────────────────────────
-interface NotificationRowProps {
+type Ward = 'morning' | 'evening' | 'sleep';
+interface ReminderDef {
+  id: string;
   title: string;
   icon: string;
   enabledKey: keyof NotificationSettings;
   hourKey: keyof NotificationSettings;
   minuteKey: keyof NotificationSettings;
-  ward?: 'morning' | 'evening' | 'sleep';
-  timeMethod?: TimeMethod;
+  ward?: Ward;
+  weekday?: number;
 }
+const REMINDERS: ReminderDef[] = [
+  { id: 'morning', title: 'تذكير أذكار الصباح', icon: 'sunny-outline', ward: 'morning', enabledKey: 'morningEnabled', hourKey: 'morningHour', minuteKey: 'morningMinute' },
+  { id: 'evening', title: 'تذكير أذكار المساء', icon: 'partly-sunny-outline', ward: 'evening', enabledKey: 'eveningEnabled', hourKey: 'eveningHour', minuteKey: 'eveningMinute' },
+  { id: 'sleep', title: 'تذكير أذكار النوم', icon: 'moon-outline', ward: 'sleep', enabledKey: 'sleepEnabled', hourKey: 'sleepHour', minuteKey: 'sleepMinute' },
+  { id: 'friday', title: 'تذكير يوم الجمعة', icon: 'calendar-outline', weekday: 5, enabledKey: 'fridayEnabled', hourKey: 'fridayHour', minuteKey: 'fridayMinute' },
+];
 
-const NotificationRow: React.FC<NotificationRowProps> = React.memo(
-  ({ title, icon, enabledKey, hourKey, minuteKey, ward, timeMethod = 'clock' }) => {
-    const { colors, glassStyles, createStyles } = useAppTheme();
-    const styles = createStyles(createScreenStyles);
-    const notifications = useSettingsStore((s) => s.notifications);
-    const updateSetting = useSettingsStore((s) => s.updateNotificationSetting);
-    const reschedule = useSettingsStore((s) => s.rescheduleAllNotifications);
-    const type = useSettingsStore(s => (ward && s.reminderTypes[ward]) ?? 'alarm');
-    const setReminderType = useSettingsStore(s => s.setReminderType);
-    const suggestion = timeMethod === 'habit' && ward ? getHabitSuggestion(ward) : null;
+const SectionTitle = ({ children }: { children: string }) => {
+  const { createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  return <Text accessibilityRole="header" style={styles.sectionTitle}>{children}</Text>;
+};
 
-    const isEnabled = notifications[enabledKey] as boolean;
-    const hour = notifications[hourKey] as number;
-    const minute = notifications[minuteKey] as number;
+const ChoicePill = ({ label, selected, disabled = false, expanded, busy = false, compact = false, grow = false, onPress, accessibilityLabel }: {
+  label: string; selected?: boolean; disabled?: boolean; expanded?: boolean; busy?: boolean;
+  compact?: boolean; grow?: boolean;
+  onPress?: () => void; accessibilityLabel?: string;
+}) => {
+  const { createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  return (
+    <Pressable accessibilityRole={selected === undefined ? 'button' : 'radio'} accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={{ selected, disabled, expanded, busy }} disabled={disabled} onPress={onPress}
+      style={[styles.choicePill, compact && styles.compactPill, grow && styles.growPill, selected && styles.selectedPill, disabled && styles.disabledPill]}>
+      <Text style={[styles.choiceText, selected && styles.selectedText]}>{label}</Text>
+    </Pressable>
+  );
+};
 
-    const handleToggle = useCallback(async (value: boolean) => {
-      updateSetting(enabledKey, value);
-      if (value) {
-        const granted = await requestNotificationPermission();
-        if (!granted) {
-          updateSetting(enabledKey, false);
-          Alert.alert('تنبيه', 'يرجى تفعيل صلاحية الإشعارات من إعدادات الجهاز');
-          return;
-        }
-      }
-      setTimeout(() => { reschedule(); }, 100);
-    }, [enabledKey, updateSetting, reschedule]);
+/** زر وقت يفتح منتقي النظام؛ اسمه المنطوق كامل دائمًا. */
+const TimeButton = ({ label, hour, minute, onChange }: {
+  label: string; hour: number; minute: number; onChange: (hour: number, minute: number) => void;
+}) => {
+  const { createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  const [open, setOpen] = useState(false);
+  const value = useMemo(() => {
+    const date = new Date();
+    date.setHours(hour, minute, 0, 0);
+    return date;
+  }, [hour, minute]);
+  const handle = (event: DateTimePickerEvent, date?: Date) => {
+    setOpen(false);
+    if (event.type === 'set' && date) onChange(date.getHours(), date.getMinutes());
+  };
+  return (
+    <View>
+      <Pressable accessibilityRole="button" onPress={() => setOpen(true)} style={styles.timeButton}
+        accessibilityLabel={`${label}: ${formatTimeArabic(hour * 60 + minute)}`}
+        accessibilityHint="يفتح منتقي وقت الجهاز لتغييره">
+        <Text style={styles.timeButtonText}>{formatTimeArabic(hour * 60 + minute)}</Text>
+      </Pressable>
+      {open && (
+        <DateTimePicker value={value} mode="time" is24Hour={false} onChange={handle} />
+      )}
+    </View>
+  );
+};
 
-    const handleTimeChange = useCallback((h: number, m: number) => {
-      updateSetting(hourKey, h);
-      updateSetting(minuteKey, m);
-      setTimeout(() => { reschedule(); }, 100);
-    }, [hourKey, minuteKey, updateSetting, reschedule]);
+// ─── رأس «الآن» الصادق ────────────────────────────────────────────────
+const NowHeader = ({ permission }: { permission: PermissionState }) => {
+  const { createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  const now = useMomentClock(30_000);
+  const { windows } = useMomentSettings();
+  const notifications = useSettingsStore((s) => s.notifications);
+  const reminderTypes = useSettingsStore((s) => s.reminderTypes);
+  const ignore = readIgnoreState();
 
-    return (
-      <View style={[styles.notificationRow, glassStyles.glassPanel]}>
-        <View style={styles.rowTitleContainer}>
-          <Ionicons accessible={false} name={icon as keyof typeof Ionicons.glyphMap} size={22} color={colors.primary} />
-          <Text style={styles.rowTitle}>{title}</Text>
-        </View>
-        <View style={styles.rowControls}>
-          <TimePickerInput hour={hour} minute={minute} onChangeTime={handleTimeChange} enabled={isEnabled} />
-          <Switch value={isEnabled} onValueChange={handleToggle}
-            trackColor={{ false: colors.track, true: colors.primary }} thumbColor={colors.textPrimary} style={styles.switchControl} />
-        </View>
-        {timeMethod === 'habit' && ward && (
-          <View style={styles.habitRow}>
-            {suggestion ? (
-              <ChoicePill label={`استخدام وقت عادتي (${toArabicDigits(hhmm(suggestion.hour, suggestion.minute))})`}
-                onPress={() => handleTimeChange(suggestion.hour, suggestion.minute)} />
-            ) : <Text style={styles.hint}>لا يوجد سجل استخدام بعد لهذا الورد</Text>}
-          </View>
-        )}
-        {isEnabled && ward && (
-          <View style={styles.typeRow}>
-            <ChoicePill label="هادئ" selected={type === 'quiet'} onPress={() => setReminderType(ward, 'quiet')} />
-            <ChoicePill label="منبّه" selected={type === 'alarm'} onPress={() => setReminderType(ward, 'alarm')} />
-          </View>
-        )}
+  const minutes = now.getHours() * 60 + now.getMinutes();
+  const current = momentAtMinutes(windows, minutes);
+  const following = nextMoment(windows, minutes);
+  const inputs: ReminderInput[] = REMINDERS.map((def) => ({
+    id: def.id,
+    title: def.title,
+    enabled: notifications[def.enabledKey] as boolean,
+    hour: notifications[def.hourKey] as number,
+    minute: notifications[def.minuteKey] as number,
+    weekday: def.weekday,
+    type: def.ward ? (reminderTypes[def.ward] ?? 'alarm') : 'alarm',
+    pausedUntil: def.ward ? (ignore.pausedUntil[def.ward] ?? null) : null,
+    ignores: def.ward ? (ignore.ignores[def.ward] ?? 0) : 0,
+  }));
+  const arriving = nextArrivingReminder(inputs, permission, now);
+  const anyEnabled = inputs.some((r) => r.enabled);
+
+  return (
+    <View style={styles.headerCard}>
+      <Text accessibilityRole="header" style={styles.nowLine}>
+        {`الآن: ${MOMENT_LABELS[current]} — يبدأ ${MOMENT_LABELS[following.moment]} ${formatTimeArabic(following.startsAtMinutes)}`}
+      </Text>
+      {arriving ? (
+        <Text style={styles.nowSub}>
+          {`التذكير القادم: ${arriving.reminder.title} — ${describeOccurrence(arriving.at, now)}`}
+        </Text>
+      ) : !anyEnabled ? (
+        <Text style={styles.nowSub}>لا تذكيرات مفعّلة حاليًا.</Text>
+      ) : null}
+    </View>
+  );
+};
+
+// ─── اقرأ براحتك ──────────────────────────────────────────────────────
+const FontControl = () => {
+  const { colors, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  const saved = useSettingsStore((s) => s.athkarFontSize);
+  const setFontSize = useSettingsStore((s) => s.setAthkarFontSize);
+  const [draft, setDraft] = useState<number | null>(null);
+  const size = draft ?? saved;
+
+  const commit = useCallback((value: number) => {
+    const clamped = clampFontSize(value);
+    setDraft(null);
+    setFontSize(clamped);
+    AccessibilityInfo.announceForAccessibility(`حجم خط الأذكار ${toArabicDigits(clamped)}`);
+  }, [setFontSize]);
+
+  // نقرة = درجة واحدة للدقة، وضغط مطوّل = تكرار متسارع: من ٢٤ إلى ٦٠
+  // كانت ٣٦ نقرة (طبقة ٤، كبير سن). أثناء الضغط مسودة فقط، والحفظ
+  // والإعلان عند الإفلات مرة واحدة.
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdInterval = useRef<ReturnType<typeof setInterval> | null>(null);
+  const heldRef = useRef(false);
+  const draftRef = useRef<number | null>(null);
+  const stopHold = useCallback(() => {
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+    if (holdInterval.current) clearInterval(holdInterval.current);
+    holdTimer.current = null; holdInterval.current = null;
+  }, []);
+  useEffect(() => stopHold, [stopHold]);
+  const startHold = (delta: number) => {
+    heldRef.current = false;
+    holdTimer.current = setTimeout(() => {
+      heldRef.current = true;
+      let current = draftRef.current ?? saved;
+      const tick = () => {
+        current = stepFontSize(current, delta);
+        draftRef.current = current;
+        setDraft(current);
+        if (current <= FONT_MIN || current >= FONT_MAX) stopHold();
+      };
+      tick();
+      holdInterval.current = setInterval(tick, 90);
+    }, 450);
+  };
+  const endHold = () => {
+    stopHold();
+    if (heldRef.current && draftRef.current !== null) {
+      commit(draftRef.current);
+      draftRef.current = null;
+    }
+  };
+  const stepPress = (delta: number) => {
+    if (heldRef.current) { heldRef.current = false; return; }
+    commit(stepFontSize(size, delta));
+  };
+
+  return (
+    <View style={styles.card}>
+      <Text accessibilityRole="header" style={styles.cardTitle}>حجم خط الأذكار</Text>
+      {/* المعاينة حية مجاورة للتحكم، مخفية عن قارئ الشاشة مع إعلان حي بالقيمة */}
+      <View accessible={false} importantForAccessibility="no-hide-descendants" style={styles.previewBox}>
+        <Text numberOfLines={3} style={[styles.previewText, { fontSize: size, lineHeight: size * 1.8 }]}>
+          هذا نص تجريبي لمعاينة حجم الخط والمحاذاة كما ستقرأه في الأذكار.
+        </Text>
       </View>
+      <View style={styles.fontRow}>
+        <Pressable accessibilityRole="button" style={styles.bigStep}
+          accessibilityLabel={`تصغير خط الأذكار، الحالي ${toArabicDigits(size)}، الأدنى ${toArabicDigits(FONT_MIN)}`}
+          accessibilityState={{ disabled: size <= FONT_MIN }} disabled={size <= FONT_MIN}
+          accessibilityHint="نقرة لدرجة واحدة، وضغط مطوّل للتغيير السريع"
+          onPressIn={() => startHold(-1)} onPressOut={endHold}
+          onPress={() => stepPress(-1)}>
+          <Text style={styles.bigStepText}>−</Text>
+        </Pressable>
+        <View style={styles.fontValueBox}>
+          <Text style={styles.fontValue}>{toArabicDigits(size)}</Text>
+          <Text style={styles.fontRange}>{`من ${toArabicDigits(FONT_MIN)} إلى ${toArabicDigits(FONT_MAX)}`}</Text>
+        </View>
+        <Pressable accessibilityRole="button" style={styles.bigStep}
+          accessibilityLabel={`تكبير خط الأذكار، الحالي ${toArabicDigits(size)}، الأقصى ${toArabicDigits(FONT_MAX)}`}
+          accessibilityState={{ disabled: size >= FONT_MAX }} disabled={size >= FONT_MAX}
+          accessibilityHint="نقرة لدرجة واحدة، وضغط مطوّل للتغيير السريع"
+          onPressIn={() => startHold(1)} onPressOut={endHold}
+          onPress={() => stepPress(1)}>
+          <Text style={styles.bigStepText}>+</Text>
+        </Pressable>
+      </View>
+      <Text style={styles.hint}>نقرة على + أو − لدرجة واحدة، واضغط مطوّلًا للتغيير السريع.</Text>
+      <Slider
+        style={styles.slider}
+        minimumValue={FONT_MIN}
+        maximumValue={FONT_MAX}
+        step={1}
+        inverted={Platform.OS === 'web'}
+        value={size}
+        onValueChange={(value) => setDraft(clampFontSize(value))}
+        onSlidingComplete={commit}
+        minimumTrackTintColor={colors.primary}
+        maximumTrackTintColor={colors.surfaceBorder}
+        thumbTintColor={colors.textPrimary}
+        accessibilityLabel="منزلق حجم خط الأذكار"
+        accessibilityValue={{ min: FONT_MIN, max: FONT_MAX, now: size, text: `حجم ${toArabicDigits(size)}` }}
+      />
+      <View style={styles.sliderEnds}>
+        <Text style={styles.hint}>{toArabicDigits(FONT_MIN)}</Text>
+        <Text style={styles.hint}>{toArabicDigits(FONT_MAX)}</Text>
+      </View>
+    </View>
+  );
+};
+
+const AppearanceControl = () => {
+  const { createStyles, moment } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  const choice = useSettingsStore((s) => s.themeMode);
+  const setThemeMode = useSettingsStore((s) => s.setThemeMode);
+  const options: { id: ThemeChoice; label: string; detail: string; swatches: string[] }[] = [
+    { id: 'moment', label: 'يتبع اللحظة', detail: 'فاتح نهارًا، وداكن مع إيقاف الحركة ليلًا', swatches: [momentPalettes.morningLight.background, momentPalettes.eveningLight.background, momentPalettes.nightDark.background] },
+    { id: 'dark', label: 'داكن دائمًا', detail: 'اختيارك يربح على الليل والنهار', swatches: [momentPalettes.dayDark.background, momentPalettes.nightDark.background] },
+    { id: 'light', label: 'فاتح دائمًا', detail: 'اختيارك يربح على الليل — لن يغيّره', swatches: [momentPalettes.dayLight.background, momentPalettes.nightLight.background] },
+  ];
+  const ladderText = choice === 'moment'
+    ? (moment === 'night'
+      ? 'الآن ليل، و«يتبع اللحظة» سلّم له: داكن والحركة موقوفة. تقليل حركة جهازك لا يُنقض أبدًا.'
+      : '«يتبع اللحظة» وحده يسلّم لليل حين يأتي. تقليل حركة جهازك لا يُنقض أبدًا.')
+    : `اختيارك الصريح: ${choice === 'dark' ? 'داكن' : 'فاتح'} — الليل لن يغيّره، والحركة تتبع إعداد جهازك فقط.`;
+  return (
+    <View style={styles.card}>
+      <Text accessibilityRole="header" style={styles.cardTitle}>المظهر</Text>
+      <View style={styles.appearanceRow}>
+        {options.map((option) => (
+          <Pressable key={option.id} accessibilityRole="radio" onPress={() => setThemeMode(option.id)}
+            accessibilityLabel={`المظهر: ${option.label}. ${option.detail}`}
+            accessibilityState={{ selected: choice === option.id }}
+            style={[styles.appearanceOption, choice === option.id && styles.appearanceSelected]}>
+            <View accessible={false} style={styles.swatchRow}>
+              {option.swatches.map((color) => (
+                <View key={color} style={[styles.swatch, { backgroundColor: color }]} />
+              ))}
+            </View>
+            <Text style={styles.appearanceLabel}>{option.label}</Text>
+            <Text style={styles.appearanceDetail}>{option.detail}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <Text style={styles.hint}>{ladderText}</Text>
+    </View>
+  );
+};
+
+const READER_ROWS: { wardKey: string; category: string; label: string }[] = [
+  { wardKey: 'ward:daily', category: 'أذكار الصباح', label: 'واجهة قراءة الصباح والمساء' },
+  { wardKey: 'ward:sleep', category: 'أذكار النوم', label: 'واجهة قراءة النوم' },
+  { wardKey: 'ward:postPrayer', category: 'أذكار بعد السلام', label: 'واجهة قراءة بعد السلام' },
+];
+
+const ReaderModesControl = () => {
+  const { createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  const modeByWard = useReaderStore((s) => s.modeByWard);
+  const setMode = useReaderStore((s) => s.setMode);
+  const ownerGeneration = useReaderStore((s) => s.ownerGeneration);
+  const readerEpoch = useReaderStore((s) => s.readerEpoch);
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const generation = readerGenerationOf(ownerGeneration, readerEpoch);
+
+  return (
+    <View style={styles.card}>
+      <Text accessibilityRole="header" style={styles.cardTitle}>واجهات القراءة</Text>
+      {READER_ROWS.map((row) => {
+        const current: ReaderMode = resolveReaderMode(modeByWard, row.category);
+        const currentName = READER_MODES.find((m) => m.id === current)?.name ?? current;
+        const open = openKey === row.wardKey;
+        return (
+          <View key={row.wardKey} style={styles.readerRow}>
+            <Pressable accessibilityRole="button" style={styles.readerRowButton}
+              accessibilityLabel={`${row.label}: ${currentName}`}
+              accessibilityHint={open ? 'يطوي خيارات الواجهة' : 'يفتح خيارات الواجهة الثلاث'}
+              accessibilityState={{ expanded: open }}
+              onPress={() => setOpenKey(open ? null : row.wardKey)}>
+              <Text style={styles.rowTitle}>{row.label}</Text>
+              <Text style={styles.rowValue}>{currentName}</Text>
+            </Pressable>
+            {open && (
+              <View style={styles.readerOptions}>
+                {READER_MODES.map((mode) => (
+                  <ChoicePill key={mode.id} label={mode.name} selected={current === mode.id}
+                    accessibilityLabel={`${row.label}: ${mode.name}. ${mode.behavior}`}
+                    onPress={() => setMode(row.wardKey, mode.id, generation)} />
+                ))}
+                <Text style={styles.hint}>
+                  {READER_MODES.map((m) => `${m.name}: ${m.behavior}`).join(' · ')}
+                </Text>
+              </View>
+            )}
+          </View>
+        );
+      })}
+      <Text style={styles.hint}>بقية الفئات تُضبط واجهتها من داخل القارئ نفسه، لكل فئة على حدة.</Text>
+    </View>
+  );
+};
+
+const ShortcutControl = () => {
+  const { colors, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  const show = useSettingsStore((s) => s.showAfterPrayerShortcut);
+  const setShow = useSettingsStore((s) => s.setShowAfterPrayerShortcut);
+  return (
+    <View style={[styles.card, styles.switchRow]}>
+      <View style={styles.switchTextGroup}>
+        <Text style={styles.rowTitle}>اختصار أذكار بعد السلام</Text>
+        <Text style={styles.hint}>إظهار اختصار الفئة أسفل الورد الرئيسي في شاشة الآن — {show ? 'مفعّل' : 'مطفأ'}.</Text>
+      </View>
+      <Switch value={show} onValueChange={setShow} hitSlop={{ top: 14, bottom: 14, left: 10, right: 10 }}
+        trackColor={{ false: colors.track, true: colors.primary }} thumbColor={colors.textPrimary}
+        accessibilityRole="switch" accessibilityLabel="إظهار اختصار أذكار بعد السلام في شاشة الآن"
+        accessibilityState={{ checked: show }} />
+    </View>
+  );
+};
+
+// ─── يومك وتذكيراتك: شريط اليوم + محرر حدود مشتركة ────────────────────
+const DayStrip = () => {
+  const { colors, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  const { windows } = useMomentSettings();
+  const now = useMomentClock(60_000);
+  const [editing, setEditing] = useState<Moment | null>(null);
+  const { showToast } = useToast();
+  const segments = daySegments(windows);
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  // الشريط خريطة قراءة فقط: البداية (منتصف الليل) يمينًا مع اتجاه القراءة،
+  // والنهاية يسارًا. علامة الآن موضع فيزيائي على الخريطة لا عنصر تفاعلي.
+  const nowLeftPercent = Math.min(99.4, Math.max(0.6, (1 - nowMinutes / 1440) * 100));
+  const summary = MOMENT_ORDER
+    .map((moment) => `${MOMENT_LABELS[moment]} ${formatWindowArabic(windows[moment])}`)
+    .join('، ');
+
+  const move = (moment: Moment, bound: 'start' | 'end', minutes: number) => {
+    try {
+      setMomentBoundary(moment, bound, minutes);
+      // زر الخطوة اسمه يحمل الوقت الحالي، لكن TalkBack لا يعيد قراءته
+      // بعد النقر: أعلن النتيجة (طبقة ٤، محاكاة TalkBack).
+      AccessibilityInfo.announceForAccessibility(
+        `${bound === 'start' ? 'بداية' : 'نهاية'} ${MOMENT_LABELS[moment]} الآن ${formatTimeArabic(((minutes % 1440) + 1440) % 1440)}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'تعذر حفظ هذا الوقت.';
+      showToast({ message, variant: 'error' });
+      AccessibilityInfo.announceForAccessibility(message);
+    }
+  };
+  const shift = (moment: Moment, bound: 'start' | 'end', delta: number) => {
+    const current = parseTimeToMinutes(windows[moment][bound === 'start' ? 0 : 1]);
+    move(moment, bound, current + delta);
+  };
+
+  return (
+    <View style={styles.card}>
+      <Text accessibilityRole="header" style={styles.cardTitle}>شريط يومك</Text>
+      <View accessible accessibilityRole="summary"
+        accessibilityLabel={`خريطة لحظات اليوم من منتصف الليل يمينًا إلى منتصف الليل يسارًا: ${summary}. الآن ${formatTimeArabic(nowMinutes)}.`}
+        style={styles.stripWrap}>
+        <View style={styles.strip}>
+          {segments.map((segment, index) => (
+            <View key={`${segment.moment}-${index}`}
+              style={[styles.stripSegment, {
+                flex: Math.max(segment.endMinutes - segment.startMinutes, 1),
+                backgroundColor: SEGMENT_COLORS[segment.moment],
+              }]} />
+          ))}
+          <View style={[styles.nowMarker, { left: `${nowLeftPercent}%`, backgroundColor: colors.textPrimary }]} />
+        </View>
+        <View style={styles.stripEnds}>
+          <Text style={styles.hint}>بداية اليوم: منتصف الليل</Text>
+          <Text style={styles.hint}>نهاية اليوم: منتصف الليل</Text>
+        </View>
+      </View>
+      <Text style={styles.hint}>
+        نوافذ اللحظات تحكم لحظة التطبيق وألوانه وورد «الآن»؛ أوقات التذكير تحكم متى يرنّ الهاتف — مستقلان، وتغيير أحدهما لا يحرّك الآخر.
+      </Text>
+      {MOMENT_ORDER.map((moment) => {
+        const open = editing === moment;
+        const [start, end] = windows[moment];
+        return (
+          <View key={moment} style={styles.momentRow}>
+            <View style={styles.momentRowHead}>
+              <View accessible={false} style={[styles.momentDot, { backgroundColor: SEGMENT_COLORS[moment] }]} />
+              <View style={styles.switchTextGroup}>
+                <Text style={styles.rowTitle}>{MOMENT_LABELS[moment]}</Text>
+                <Text style={styles.hint}>{formatWindowArabic(windows[moment])}</Text>
+              </View>
+              <ChoicePill label={open ? 'إغلاق التحرير' : 'تحرير'} expanded={open}
+                accessibilityLabel={`${open ? 'إغلاق تحرير' : 'تحرير'} نافذة ${MOMENT_LABELS[moment]}، ${formatWindowArabic(windows[moment])}`}
+                onPress={() => setEditing(open ? null : moment)} />
+            </View>
+            {open && (
+              <View style={styles.momentEditor}>
+                <Text style={styles.hint}>
+                  تحريك بداية لحظة يحرّك نهاية سابقتها معها، وتحريك نهايتها يحرّك بداية لاحقتها — اليوم يبقى متصلًا دائمًا، ولا لحظة أقصر من ٣٠ دقيقة.
+                </Text>
+                {(['start', 'end'] as const).map((bound) => {
+                  const time = bound === 'start' ? start : end;
+                  const minutes = parseTimeToMinutes(time);
+                  const boundLabel = bound === 'start'
+                    ? `بداية ${MOMENT_LABELS[moment]}`
+                    : `نهاية ${MOMENT_LABELS[moment]}`;
+                  const momentIndex = MOMENT_ORDER.indexOf(moment);
+                  const neighbour = bound === 'start'
+                    ? MOMENT_ORDER[(momentIndex + MOMENT_ORDER.length - 1) % MOMENT_ORDER.length]!
+                    : MOMENT_ORDER[(momentIndex + 1) % MOMENT_ORDER.length]!;
+                  return (
+                    <View key={bound} style={styles.boundRow}>
+                      <Text style={styles.boundLabel}>
+                        {boundLabel}
+                        <Text style={styles.hint}>
+                          {bound === 'start'
+                            ? ` — يحرّك معه نهاية ${MOMENT_LABELS[neighbour]}`
+                            : ` — يحرّك معه بداية ${MOMENT_LABELS[neighbour]}`}
+                        </Text>
+                      </Text>
+                      <View style={styles.boundControls}>
+                        <ChoicePill compact label="−١٥" accessibilityLabel={`تقديم ${boundLabel} ١٥ دقيقة، الحالي ${formatTimeArabic(minutes)}`}
+                          onPress={() => shift(moment, bound, -15)} />
+                        <ChoicePill compact label="−٥" accessibilityLabel={`تقديم ${boundLabel} ٥ دقائق، الحالي ${formatTimeArabic(minutes)}`}
+                          onPress={() => shift(moment, bound, -5)} />
+                        <TimeButton label={boundLabel} hour={Math.floor(minutes / 60)} minute={minutes % 60}
+                          onChange={(h, m) => move(moment, bound, h * 60 + m)} />
+                        <ChoicePill compact label="+٥" accessibilityLabel={`تأخير ${boundLabel} ٥ دقائق، الحالي ${formatTimeArabic(minutes)}`}
+                          onPress={() => shift(moment, bound, 5)} />
+                        <ChoicePill compact label="+١٥" accessibilityLabel={`تأخير ${boundLabel} ١٥ دقيقة، الحالي ${formatTimeArabic(minutes)}`}
+                          onPress={() => shift(moment, bound, 15)} />
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+        );
+      })}
+    </View>
+  );
+};
+
+// ─── صف تذكير بحالة حقيقية ────────────────────────────────────────────
+const ReminderRow = ({ def, permission, canAskAgain, refreshPermission }: {
+  def: ReminderDef;
+  permission: PermissionState;
+  canAskAgain: boolean;
+  refreshPermission: () => Promise<void>;
+}) => {
+  const { colors, createStyles } = useAppTheme();
+  const styles = createStyles(createScreenStyles);
+  const enabled = useSettingsStore((s) => s.notifications[def.enabledKey] as boolean);
+  const hour = useSettingsStore((s) => s.notifications[def.hourKey] as number);
+  const minute = useSettingsStore((s) => s.notifications[def.minuteKey] as number);
+  const type = useSettingsStore((s) => (def.ward ? (s.reminderTypes[def.ward] ?? 'alarm') : 'alarm'));
+  const updateSetting = useSettingsStore((s) => s.updateNotificationSetting);
+  const setReminderType = useSettingsStore((s) => s.setReminderType);
+  const reschedule = useSettingsStore((s) => s.rescheduleAllNotifications);
+  const now = useMomentClock(60_000);
+  const ignore = readIgnoreState();
+  const suggestion = def.ward ? getHabitSuggestion(def.ward) : null;
+
+  const input: ReminderInput = {
+    id: def.id, title: def.title, enabled, hour, minute,
+    weekday: def.weekday, type,
+    pausedUntil: def.ward ? (ignore.pausedUntil[def.ward] ?? null) : null,
+    ignores: def.ward ? (ignore.ignores[def.ward] ?? 0) : 0,
+  };
+  const state = reminderState(input, permission, now);
+
+  const safeReschedule = useCallback(async () => {
+    try { await reschedule(); } catch { /* الجدولة غير متاحة على هذه المنصة؛ النية محفوظة والصف يقول الحقيقة */ }
+  }, [reschedule]);
+
+  const handleToggle = useCallback(async (value: boolean) => {
+    // حفظ النية: التفعيل يبقى محفوظًا حتى لو رُفضت الصلاحية؛
+    // الصف يقول الحقيقة وزر الإصلاح بجانبه، ولا محو صامت.
+    updateSetting(def.enabledKey, value);
+    if (value && def.ward) {
+      const at = new Date(); at.setHours(hour, minute, 0, 0);
+      if (Date.now() > at.getTime()) markWardCountedToday(def.ward, localDayString(new Date()));
+    }
+    let granted = permission === 'granted';
+    if (value && permission !== 'granted' && canAskAgain) {
+      granted = await requestNotificationPermission();
+      await refreshPermission();
+    }
+    await safeReschedule();
+    // حالة المفتاح تُنطق وحدها، لكن عاقبة التفعيل (نية محفوظة بلا
+    // صلاحية) لا تُسمع إلا بإعلان صريح (طبقة ٤).
+    AccessibilityInfo.announceForAccessibility(!value
+      ? `تم إطفاء ${def.title}`
+      : granted
+        ? `تم تفعيل ${def.title}، ${formatTimeArabic(hour * 60 + minute)}`
+        : `تم حفظ نية ${def.title}، وصلاحية الإشعارات غير ممنوحة بعد فلن يصلك حتى تمنحها`);
+  }, [def.enabledKey, def.ward, def.title, hour, minute, permission, canAskAgain, refreshPermission, safeReschedule, updateSetting]);
+
+  const handleTime = useCallback(async (h: number, m: number) => {
+    updateSetting(def.hourKey, h);
+    updateSetting(def.minuteKey, m);
+    if (enabled && def.ward) {
+      const at = new Date(); at.setHours(h, m, 0, 0);
+      if (Date.now() > at.getTime()) markWardCountedToday(def.ward, localDayString(new Date()));
+    }
+    await safeReschedule();
+  }, [def.hourKey, def.minuteKey, def.ward, enabled, safeReschedule, updateSetting]);
+
+  const fixPermission = useCallback(async () => {
+    if (canAskAgain) {
+      await requestNotificationPermission();
+      await refreshPermission();
+      await safeReschedule();
+    } else {
+      try { await Linking.openSettings(); } catch { /* لا إعدادات نظام متاحة هنا */ }
+    }
+  }, [canAskAgain, refreshPermission, safeReschedule]);
+
+  return (
+    <View style={styles.card}>
+      <View style={styles.switchRow}>
+        <Ionicons accessible={false} name={def.icon as keyof typeof Ionicons.glyphMap} size={22} color={colors.primary} />
+        <View style={styles.switchTextGroup}>
+          <Text style={styles.rowTitle}>{def.title}</Text>
+          <Text style={styles.stateShort}>{state.short}</Text>
+          <Text style={styles.hint}>{state.detail}</Text>
+        </View>
+        <Switch value={enabled} onValueChange={handleToggle} hitSlop={{ top: 14, bottom: 14, left: 10, right: 10 }}
+          trackColor={{ false: colors.track, true: colors.primary }} thumbColor={colors.textPrimary}
+          accessibilityRole="switch"
+          accessibilityLabel={`${def.title}، ${formatTimeArabic(hour * 60 + minute)}، ${state.short}`}
+          accessibilityState={{ checked: enabled }} />
+      </View>
+      <View style={styles.reminderControls}>
+        <TimeButton label={`وقت ${def.title}`} hour={hour} minute={minute} onChange={handleTime} />
+        {!def.ward && <Text style={styles.hint}>كل جمعة، بصوت دائمًا.</Text>}
+      </View>
+      {def.ward && (
+        // النوعان في صف واحد متساويين: كان «منبّه» يلتف وحده مملوءًا
+        // فيبدو زر تأكيد لا خيارًا (طبقة ٤، جديد/مستعجل).
+        <View style={styles.reminderControls}>
+          <ChoicePill grow label="هادئ بلا صوت" selected={type === 'quiet'}
+            accessibilityLabel={`نوع ${def.title}: هادئ بلا صوت، يظهر في شريط الإشعارات فقط`}
+            onPress={() => setReminderType(def.ward!, 'quiet')} />
+          <ChoicePill grow label="منبّه بصوت" selected={type === 'alarm'}
+            accessibilityLabel={`نوع ${def.title}: منبّه بصوت`}
+            onPress={() => setReminderType(def.ward!, 'alarm')} />
+        </View>
+      )}
+      {state.kind === 'no-permission' && (
+        <ChoicePill
+          label={canAskAgain ? 'طلب صلاحية الإشعارات' : 'فتح إعدادات الجهاز للإشعارات'}
+          accessibilityLabel={canAskAgain
+            ? `طلب صلاحية الإشعارات حتى يصلك ${def.title}`
+            : `فتح إعدادات الجهاز لمنح صلاحية الإشعارات حتى يصلك ${def.title}`}
+          onPress={fixPermission} />
+      )}
+      {suggestion && def.ward && (
+        <ChoicePill
+          label={`استخدام آخر وقت قرأت فيه هذا الورد: ${formatTimeArabic(suggestion.hour * 60 + suggestion.minute)}`}
+          accessibilityLabel={`تغيير وقت ${def.title} إلى آخر وقت قرأت فيه هذا الورد، ${formatTimeArabic(suggestion.hour * 60 + suggestion.minute)}، بدل ${formatTimeArabic(hour * 60 + minute)}`}
+          onPress={() => handleTime(suggestion.hour, suggestion.minute)} />
+      )}
+    </View>
+  );
+};
+
+// ─── النسخة الاحتياطية: ملخص، فرق قبل الاستبدال، لقطة استرجاع بلا مؤقّت ──
+const BACKUP_SCOPE =
+  'تشمل النسخة: أذكارك المضافة والمعدلة والمحذوفة، المفضلة والترتيب المخصص، حجم الخط العام والمخصص لكل ذكر، المظهر، إظهار اختصار أذكار بعد السلام، نوافذ اللحظات والوضع الليلي، أوقات التذكيرات وتفعيلها ونوعها وحالة إيقافها المؤقت، تقدم اليوم، السلاسل وسجل الإكمال والإحصائيات، وسجل البحث، والمجموعات والفئات المخصصة. ' +
+  'لا تشمل الحساب أو كلمة المرور أو رموز الدخول أو صلاحية الإشعارات. الاستيراد من الإصدار ٢ يستبدل البيانات المشمولة؛ الإصدار ١ يدمج أذكارك المضافة والمعدلة والمفضلة مع الحالية ولا يمس الإعدادات أو التقدم. استيراد نسخة قديمة لا تحتوي على حقل المجموعات المخصصة سيؤدي لمسح المجموعات والفئات المخصصة الحالية. ونسخة مظهرها «يتبع اللحظة» قد يرفضها إصدار أقدم من التطبيق لا يعرف هذا الاختيار.';
+
+const themeChoiceLabel = (choice: string): string =>
+  choice === 'dark' ? 'داكن دائمًا' : choice === 'light' ? 'فاتح دائمًا' : 'يتبع اللحظة';
+
+const backupDiffLines = (incoming: ParsedBackup): string[] => {
+  const current = createBackup();
+  const lines: (string | null)[] = [
+    diffLine('أذكار مضافة', toArabicDigits(Object.keys(current.customAthkar).length), toArabicDigits(Object.keys(incoming.customAthkar).length)),
+    diffLine('أذكار معدّلة', toArabicDigits(Object.keys(current.editedAthkar).length), toArabicDigits(Object.keys(incoming.editedAthkar).length)),
+    diffLine('أذكار محذوفة', toArabicDigits(Object.keys(current.deletedAthkar).length), toArabicDigits(Object.keys(incoming.deletedAthkar).length)),
+    diffLine('المفضلة', toArabicDigits(current.favorites.length), toArabicDigits(incoming.favorites.length)),
+  ];
+  if (incoming.version === 2) {
+    const enabledCount = (n: NotificationSettings) =>
+      [n.morningEnabled, n.eveningEnabled, n.sleepEnabled, n.fridayEnabled].filter(Boolean).length;
+    lines.push(
+      diffLine('حجم الخط', toArabicDigits(current.settings.athkarFontSize), toArabicDigits(incoming.settings.athkarFontSize)),
+      diffLine('المظهر', themeChoiceLabel(current.settings.themeMode), themeChoiceLabel(incoming.settings.themeMode)),
+      diffLine('تذكيرات مفعّلة', toArabicDigits(enabledCount(current.settings.notifications)), toArabicDigits(enabledCount(incoming.settings.notifications))),
+      diffLine('مجموعات مخصصة', toArabicDigits(current.customGroups?.groups.length ?? 0), toArabicDigits(incoming.customGroups?.groups.length ?? 0)),
+      diffLine('فئات مخصصة', toArabicDigits(current.customGroups?.categories.length ?? 0), toArabicDigits(incoming.customGroups?.categories.length ?? 0)),
+      diffLine('أذكار مكتملة اليوم', toArabicDigits(current.progress.completedToday.length), toArabicDigits(incoming.progress.completedToday.length)),
+      diffLine('إجمالي الأذكار المكتملة', toArabicDigits(current.progress.streak.totalAthkarCount), toArabicDigits(incoming.progress.streak.totalAthkarCount)),
     );
   }
-);
-NotificationRow.displayName = 'NotificationRow';
-
-// ─── زر الخط المتحرك ─────────────────────────────────────────
-const FontPill = ({ size, currentSize, onPress }: { size: number, currentSize: number, onPress: () => void }) => {
-  const { colors, glows, createStyles, reduceMotion } = useAppTheme();
-  const styles = createStyles(createScreenStyles);
-  const isActive = currentSize === size;
-  const progress = useSharedValue(isActive ? 1 : 0);
-
-  useEffect(() => {
-    progress.value = reduceMotion ? (isActive ? 1 : 0) : withTiming(isActive ? 1 : 0, { duration: 250 });
-  }, [isActive, progress, reduceMotion]);
-
-  const animatedStyle = useAnimatedStyle(() => {
-    const backgroundColor = interpolateColor(progress.value, [0, 1], [colors.surface, colors.primary]);
-    const borderColor = interpolateColor(progress.value, [0, 1], [colors.textSecondary, colors.primary]);
-    return { backgroundColor, borderColor };
-  });
-
-  const textAnimatedStyle = useAnimatedStyle(() => {
-    const color = interpolateColor(progress.value, [0, 1], [colors.textSecondary, colors.background]);
-    return { color };
-  });
-
-  return (
-    <Pressable style={styles.fontPillWrapper} onPress={onPress} accessibilityRole="button" accessibilityLabel={`حجم خط الأذكار ${toArabicDigits(size)}`} accessibilityState={{ selected: isActive }}>
-      <Animated.View style={[styles.fontPill, animatedStyle, isActive && glows.primary, isActive && styles.androidGlowFix]}>
-        <Animated.Text style={[styles.fontPillText, textAnimatedStyle]}>{toArabicDigits(size)}</Animated.Text>
-      </Animated.View>
-    </Pressable>
-  );
+  const present = lines.filter((line): line is string => line !== null);
+  return present.length > 0 ? present : [incoming.version === 1
+    ? 'لا فروق ظاهرة في الأعداد الرئيسية؛ الدمج يشمل بقية الأذكار والمفضلة في النسخة.'
+    : 'لا فروق ظاهرة في الأعداد الرئيسية؛ الاستبدال يشمل بقية البيانات المشمولة.'];
 };
-
-const AlignmentPill = ({ title, isActive, onPress }: { title: string; isActive: boolean; onPress: () => void }) => {
-  const { colors, glows, createStyles, reduceMotion } = useAppTheme();
-  const styles = createStyles(createScreenStyles);
-  const progress = useSharedValue(isActive ? 1 : 0);
-
-  useEffect(() => {
-    progress.value = reduceMotion ? (isActive ? 1 : 0) : withTiming(isActive ? 1 : 0, { duration: 250 });
-  }, [isActive, progress, reduceMotion]);
-
-  const animatedStyle = useAnimatedStyle(() => {
-    const backgroundColor = interpolateColor(progress.value, [0, 1], [colors.surface, colors.primary]);
-    const borderColor = interpolateColor(progress.value, [0, 1], [colors.track, colors.primary]);
-    return { backgroundColor, borderColor };
-  });
-
-  const textAnimatedStyle = useAnimatedStyle(() => {
-    const color = interpolateColor(progress.value, [0, 1], [colors.textSecondary, colors.background]);
-    return { color };
-  });
-
-  return (
-    <Pressable style={styles.alignmentPillWrapper} onPress={onPress} accessibilityRole="button" accessibilityLabel={`المظهر ${title}`} accessibilityState={{ selected: isActive }}>
-      <Animated.View style={[styles.fontPill, animatedStyle, isActive && glows.primary, isActive && styles.androidGlowFix]}>
-        <Animated.Text style={[styles.fontPillText, textAnimatedStyle, styles.alignmentText]}>{title}</Animated.Text>
-      </Animated.View>
-    </Pressable>
-  );
-};
-
 
 const BackupCard = () => {
-  const { colors, glassStyles, createStyles } = useAppTheme();
+  const { colors, createStyles } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const [paste, setPaste] = useState('');
-  const [status, setStatus] = useState<'success' | 'invalid' | 'shareError' | 'restoreError' | 'rollbackError' | 'reminderError' | null>(null);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [scopeOpen, setScopeOpen] = useState(false);
+  const [pending, setPending] = useState<ParsedBackup | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState<'export' | 'import' | null>(null);
+  const [lastExport, setLastExport] = useState<string | null>(() => loadOwnedString(metaStorage, LAST_EXPORT_KEY, '') || null);
+  const [snapshotAt, setSnapshotAt] = useState<string | null>(() => {
+    // ترقية لقطة معلّقة من استيراد مات التطبيق وسطه (انظر تعريف المفتاح).
+    const pendingRaw = loadOwnedString(metaStorage, PRE_IMPORT_PENDING_KEY, '');
+    if (pendingRaw) {
+      const pendingAt = loadOwnedString(metaStorage, PRE_IMPORT_PENDING_AT_KEY, '') || new Date().toISOString();
+      saveOwnedString(metaStorage, PRE_IMPORT_KEY, pendingRaw);
+      saveOwnedString(metaStorage, PRE_IMPORT_AT_KEY, pendingAt);
+      removeOwnedValue(metaStorage, PRE_IMPORT_PENDING_KEY);
+      removeOwnedValue(metaStorage, PRE_IMPORT_PENDING_AT_KEY);
+      return pendingAt;
+    }
+    return loadOwnedString(metaStorage, PRE_IMPORT_AT_KEY, '') || null;
+  });
 
   const exportBackup = async () => {
     if (busy) return;
+    const ownerAtStart = getLocalDataOwner() ?? 'guest';
     setStatus(null);
     setBusy('export');
     try {
-      const data = createBackup();
-      const text = JSON.stringify(data, null, 2);
+      const text = JSON.stringify(createBackup(), null, 2);
       if (Platform.OS !== 'web' && await Sharing.isAvailableAsync()) {
         const day = new Date().toISOString().slice(0, 10);
         const file = new File(Paths.cache, `azkar-backup-${day}.json`);
@@ -365,90 +726,240 @@ const BackupCard = () => {
         file.create();
         file.write(text);
         await Sharing.shareAsync(file.uri, { mimeType: 'application/json', dialogTitle: 'نسخة احتياطية من أذكارك' });
+      } else if (Platform.OS === 'web') {
+        // مشاركة الويب غير متاحة في متصفحات كثيرة فكانت النسخة تفشل
+        // دائمًا هناك (طبقة ٤): نزّل ملفًا مباشرة.
+        const day = new Date().toISOString().slice(0, 10);
+        const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = `azkar-backup-${day}.json`;
+        anchor.click();
+        URL.revokeObjectURL(url);
       } else {
         await Share.share({ message: text, title: 'نسخة احتياطية من أذكارك' });
       }
+      const at = new Date().toISOString();
+      saveOwnedStringFor(metaStorage, ownerAtStart, LAST_EXPORT_KEY, at);
+      setLastExport(at);
+      setStatus('تم تجهيز النسخة الاحتياطية للمشاركة أو الحفظ.');
     } catch {
-      setStatus('shareError');
+      setStatus('تعذّرت مشاركة النسخة الاحتياطية، ولم يتغير شيء.');
     } finally {
       setBusy(null);
+    }
+  };
+
+  const stageImport = (text: string) => {
+    try {
+      // تحليل وتحقق كامل قبل أي تغيير؛ الملخص يُعرض ثم التأكيد بلا مؤقّت.
+      setPending(parseBackup(text));
+      setStatus('راجع ملخص الفرق أسفل قبل تأكيد الاستيراد أو إلغائه — لم يتغير شيء بعد.');
+    } catch (error) {
+      setPending(null);
+      setStatus(error instanceof SyntaxError || error instanceof InvalidBackupError
+        ? 'ملف غير صالح — لم يتغير شيء. تأكد أن هذا ملف نسخة احتياطية من التطبيق.'
+        : 'تعذّر قراءة النسخة — لم يتغير شيء.');
+    }
+  };
+
+  const importFromFile = async () => {
+    if (busy) return;
+    setStatus(null);
+    try {
+      if (Platform.OS === 'web') {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'application/json,.json';
+        input.onchange = async () => {
+          try {
+            const file = input.files?.[0];
+            if (file) stageImport(await file.text());
+          } catch {
+            setStatus('تعذّرت قراءة الملف — لم يتغير شيء.');
+          }
+        };
+        input.click();
+        return;
+      }
+      const picked = await File.pickFileAsync(undefined, 'application/json');
+      const file = Array.isArray(picked) ? picked[0] : picked;
+      if (file) stageImport(await file.text());
+    } catch {
+      setStatus('تعذّر فتح منتقي الملفات — جرّب لصق النص من الخيار المتقدم أسفل.');
     }
   };
 
   const performImport = async (data: ParsedBackup) => {
     if (busy) return;
-    setStatus(null);
     setBusy('import');
+    setStatus(null);
+    // المالك يُلتقط قبل أي await: تبديل حساب أثناء الاستيراد لا يكتب لقطة
+    // صاحبها تحت مفتاح الحساب الجديد فيرثها ويستعيدها (طبقة ٣).
+    const ownerAtStart = getLocalDataOwner() ?? 'guest';
+    const promoteSnapshot = (raw: string, at: string) => {
+      saveOwnedStringFor(metaStorage, ownerAtStart, PRE_IMPORT_KEY, raw);
+      saveOwnedStringFor(metaStorage, ownerAtStart, PRE_IMPORT_AT_KEY, at);
+      removeOwnedValueFor(metaStorage, ownerAtStart, PRE_IMPORT_PENDING_KEY);
+      removeOwnedValueFor(metaStorage, ownerAtStart, PRE_IMPORT_PENDING_AT_KEY);
+      setSnapshotAt(at);
+    };
+    let snapshotRaw = '';
+    let snapshotTakenAt = '';
     try {
+      // لقطة ما قبل الاستيراد تبقى حتى استيراد تالٍ — تراجع بلا ساعة رملية.
+      // واسترجاع اللقطة نفسه يلقط الحالة الحالية قبلها، فالتراجع قابل للتراجع.
+      // تُكتب معلّقة أولًا ولا تحلّ محل اللقطة السابقة إلا عند النجاح،
+      // ففشلٌ بتراجع ناجح لا يمحو تراجعًا سابقًا صالحًا.
+      snapshotRaw = JSON.stringify(createBackup());
+      snapshotTakenAt = new Date().toISOString();
+      saveOwnedStringFor(metaStorage, ownerAtStart, PRE_IMPORT_PENDING_KEY, snapshotRaw);
+      saveOwnedStringFor(metaStorage, ownerAtStart, PRE_IMPORT_PENDING_AT_KEY, snapshotTakenAt);
       const remindersUpdated = await restoreParsedBackup(data);
+      promoteSnapshot(snapshotRaw, snapshotTakenAt);
+      setPending(null);
       setPaste('');
-      setStatus(remindersUpdated ? 'success' : 'reminderError');
+      setStatus(remindersUpdated
+        ? 'تم الاستيراد بنجاح.'
+        : 'تم استيراد البيانات، لكن تعذّر تحديث التذكيرات. راجع أوقاتها وصلاحية الإشعارات.');
     } catch (error) {
-      // Keep the pasted backup on every failure so it can be retried or saved.
-      setStatus(error instanceof RestoreFailedError && error.rollbackFailed ? 'rollbackError' : 'restoreError');
+      if (error instanceof RestoreFailedError && error.rollbackFailed) {
+        // بعض البيانات استُبدلت فعلًا: لقطة ما قبل هذا الاستيراد هي التراجع.
+        if (snapshotRaw) promoteSnapshot(snapshotRaw, snapshotTakenAt);
+        setStatus('تعذّر إكمال الاستيراد، وقد تكون بعض البيانات استُبدلت بالفعل. صدّر نسخة من الحالة الحالية قبل أي محاولة أخرى، أو استرجع لقطة ما قبل الاستيراد.');
+      } else {
+        removeOwnedValueFor(metaStorage, ownerAtStart, PRE_IMPORT_PENDING_KEY);
+        removeOwnedValueFor(metaStorage, ownerAtStart, PRE_IMPORT_PENDING_AT_KEY);
+        setStatus('تعذّر الاستيراد ولم يتغير شيء. احتفظ بنسختك وحاول مرة أخرى.');
+      }
     } finally {
       setBusy(null);
     }
   };
 
-  const importBackup = () => {
-    if (busy) return;
-    let data: ParsedBackup;
+  const restoreSnapshot = () => {
+    // الاسترجاع استبدال كامل كالاستيراد: يمر بملخص الفرق والتأكيد نفسهما،
+    // لا نقرة واحدة صامتة تمحو الحالة الحالية.
+    const raw = loadOwnedString(metaStorage, PRE_IMPORT_KEY, '');
+    if (!raw) return;
     try {
-      // Parse and validate once; the parsed object is what gets restored.
-      data = parseBackup(paste);
-    } catch (error) {
-      setStatus(error instanceof SyntaxError || error instanceof InvalidBackupError ? 'invalid' : 'restoreError');
-      return;
-    }
-    if (data.version === 1) {
-      void performImport(data);
-      return;
-    }
-    const message = 'سيستبدل هذا الاستيراد بياناتك الحالية المشمولة بالنسخة. صدّر نسخة احتياطية أولاً إذا أردت الاحتفاظ بها. هل تريد المتابعة؟';
-    if (Platform.OS === 'web') {
-      if (window.confirm(message)) void performImport(data);
-    } else {
-      Alert.alert('استبدال البيانات المشمولة', message, [
-        { text: 'إلغاء', style: 'cancel' },
-        { text: 'استيراد واستبدال', style: 'destructive', onPress: () => { void performImport(data); } },
-      ]);
+      setPending(parseBackup(raw));
+      setStatus('هذه لقطة ما قبل آخر استيراد. راجع ملخص الفرق أسفل قبل تأكيد استرجاعها أو إلغائه — لم يتغير شيء بعد.');
+    } catch {
+      setStatus('لقطة ما قبل الاستيراد غير صالحة — لم يتغير شيء.');
     }
   };
 
+  const formatDate = (iso: string) => {
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime())
+      ? iso
+      : `${toArabicDigits(date.getDate())}/${toArabicDigits(date.getMonth() + 1)}/${toArabicDigits(date.getFullYear())}`;
+  };
+
   return (
-    <View style={[glassStyles.glassPanel, styles.backupCard]}>
-      <Text style={styles.windowLabel}>نسخة احتياطية</Text>
-      <Text style={styles.backupScope}>
-        تشمل النسخة: أذكارك المضافة والمعدلة والمحذوفة، المفضلة والترتيب المخصص، حجم الخط العام والمخصص لكل ذكر، المظهر، إظهار اختصار أذكار بعد السلام، نوافذ اللحظات والوضع الليلي، أوقات التذكيرات وتفعيلها ونوعها وحالة إيقافها المؤقت، تقدم اليوم، السلاسل وسجل الإكمال والإحصائيات، وسجل البحث، والمجموعات والفئات المخصصة.
+    <View style={styles.card}>
+      <Text accessibilityRole="header" style={styles.cardTitle}>نسخة احتياطية</Text>
+      <Text style={styles.hint}>
+        نسخة ملف واحد تحفظ أذكارك وإعداداتك وتقدمك، تستعيدها متى شئت.
+        {lastExport ? ` آخر مرة جهّزت نسخة للمشاركة أو الحفظ: ${formatDate(lastExport)}.` : ' لم تجهّز نسخة من هذه الشاشة بعد.'}
       </Text>
-      <Text style={styles.backupScope}>
-        لا تشمل الحساب أو كلمة المرور أو رموز الدخول أو صلاحية الإشعارات. الاستيراد من الإصدار ٢ يستبدل البيانات المشمولة؛ الإصدار ١ يدمج أذكارك المضافة والمعدلة والمفضلة مع الحالية ولا يمس الإعدادات أو التقدم. استيراد نسخة قديمة لا تحتوي على حقل المجموعات المخصصة سيؤدي لمسح المجموعات والفئات المخصصة الحالية. تُصدَّر النسخة ملفاً باسم ⁦azkar-backup-YYYY-MM-DD.json⁩ تشاركه أو تحفظه حيث تشاء، وللاستيراد الصق محتوى الملف في الخانة أسفل.
-      </Text>
-      <ChoicePill label={busy === 'export' ? 'جارٍ تجهيز النسخة…' : 'تصدير نسخة احتياطية'} disabled={busy !== null} onPress={exportBackup} />
-      <TextInput multiline style={styles.importInput} accessibilityLabel="نص النسخة الاحتياطية للاستيراد" value={paste} editable={busy === null} onChangeText={text => { setPaste(text); setStatus(null); }}
-        placeholder="الصق نص النسخة الاحتياطية هنا…" placeholderTextColor={colors.textSecondary} autoCapitalize="none" autoCorrect={false} />
-      <ChoicePill label={busy === 'import' ? 'جارٍ الاستيراد…' : 'استيراد'} disabled={busy !== null || paste.trim().length === 0} onPress={importBackup} />
-      {status && <Text accessibilityLiveRegion="polite" style={[styles.statusText, status !== 'success' && styles.errorText]}>
-        {status === 'success' ? 'تم الاستيراد بنجاح' : status === 'invalid' ? 'ملف غير صالح — تأكد من نص النسخة الاحتياطية' : status === 'shareError' ? 'تعذّرت مشاركة النسخة الاحتياطية' : status === 'reminderError' ? 'تم استيراد البيانات، لكن تعذّر تحديث التذكيرات. راجع أوقاتها وصلاحية الإشعارات.' : status === 'rollbackError' ? 'تعذّر إكمال الاستيراد، وقد تكون بعض البيانات استُبدلت بالفعل. احتفظ بنسختك الاحتياطية، وصدّر نسخة من الحالة الحالية قبل أي محاولة أخرى.' : 'تعذّر استيراد البيانات ولم يتغير شيء. احتفظ بنسختك وحاول مرة أخرى.'}
-      </Text>}
+      <ChoicePill label={scopeOpen ? 'إخفاء ما تشمله النسخة' : 'ماذا تشمل النسخة؟'}
+        accessibilityLabel={scopeOpen ? 'إخفاء النص الكامل لما تشمله النسخة الاحتياطية' : 'عرض النص الكامل لما تشمله النسخة الاحتياطية وما لا تشمله'}
+        expanded={scopeOpen}
+        onPress={() => setScopeOpen(!scopeOpen)} />
+      {scopeOpen && <Text style={styles.hint}>{BACKUP_SCOPE}</Text>}
+      <View style={styles.reminderControls}>
+        <ChoicePill label={busy === 'export' ? 'جارٍ تجهيز النسخة…' : 'تصدير نسخة احتياطية'}
+          disabled={busy !== null} busy={busy === 'export'} onPress={exportBackup} />
+        <ChoicePill label="استيراد من ملف" disabled={busy !== null}
+          accessibilityLabel="استيراد نسخة احتياطية من ملف، مع ملخص فرق قبل أي استبدال"
+          onPress={importFromFile} />
+      </View>
+      <ChoicePill label={pasteOpen ? 'إخفاء لصق النص المتقدم' : 'خيار متقدم: لصق نص النسخة'} expanded={pasteOpen}
+        accessibilityLabel={pasteOpen ? 'إخفاء خانة لصق نص النسخة الاحتياطية' : 'إظهار خانة لصق نص النسخة الاحتياطية كخيار متقدم'}
+        onPress={() => setPasteOpen(!pasteOpen)} />
+      {pasteOpen && (
+        <View style={styles.pasteBox}>
+          <TextInput multiline style={styles.importInput}
+            accessibilityLabel="نص النسخة الاحتياطية للاستيراد"
+            value={paste} editable={busy === null}
+            onChangeText={(text) => { setPaste(text); setStatus(null); }}
+            placeholder="الصق نص النسخة الاحتياطية هنا…"
+            placeholderTextColor={colors.textSecondary}
+            autoCapitalize="none" autoCorrect={false} />
+          <ChoicePill label="مراجعة الملصوق قبل الاستيراد"
+            disabled={busy !== null || paste.trim().length === 0}
+            accessibilityLabel="مراجعة نص النسخة الملصوق وعرض ملخص الفرق قبل الاستبدال"
+            onPress={() => stageImport(paste)} />
+        </View>
+      )}
+      {pending && (
+        <View style={styles.diffBox}>
+          <Text accessibilityRole="header" style={styles.cardTitle}>
+            {pending.version === 1
+              ? 'نسخة إصدار ١: ستدمج الأذكار المضافة والمعدلة والمفضلة مع الحالية، ولن تمس الإعدادات أو التقدم.'
+              : 'قبل الاستبدال: هذا ما سيتغير'}
+          </Text>
+          {backupDiffLines(pending).map((line) => (
+            <Text key={line} style={styles.hint}>{line}</Text>
+          ))}
+          <Text style={styles.hint}>سنحتفظ بلقطة من حالتك الحالية يمكنك استرجاعها بعد الاستيراد، بلا مهلة زمنية.</Text>
+          <View style={styles.reminderControls}>
+            <ChoicePill label={busy === 'import' ? 'جارٍ الاستيراد…' : pending.version === 1 ? 'استيراد ودمج' : 'استيراد واستبدال'}
+              disabled={busy !== null} busy={busy === 'import'}
+              accessibilityLabel={pending.version === 1
+                ? 'تأكيد استيراد النسخة القديمة ودمج أذكارها ومفضلتها مع الحالية'
+                : 'تأكيد استيراد النسخة الاحتياطية واستبدال البيانات المشمولة'}
+              onPress={() => performImport(pending)} />
+            <ChoicePill label="إلغاء" disabled={busy !== null}
+              accessibilityLabel="إلغاء الاستيراد دون تغيير أي شيء"
+              onPress={() => setPending(null)} />
+          </View>
+        </View>
+      )}
+      {snapshotAt && !pending && (
+        <ChoicePill label={`استرجاع ما قبل الاستيراد (${formatDate(snapshotAt)})`}
+          disabled={busy !== null}
+          accessibilityLabel={`استرجاع لقطة ما قبل آخر استيراد، المحفوظة في ${formatDate(snapshotAt)}`}
+          onPress={restoreSnapshot} />
+      )}
+      {status && (
+        <Text accessibilityLiveRegion="polite" style={styles.statusText}>{status}</Text>
+      )}
     </View>
   );
 };
 
-// ─── الشاشة الرئيسية ─────────────────────────────────────────
+// ─── الشاشة ───────────────────────────────────────────────────────────
 const SettingsScreen = () => {
-  const { colors, glassStyles, glows, createStyles, fontScale } = useAppTheme();
+  const { colors, createStyles } = useAppTheme();
   const styles = createStyles(createScreenStyles);
-  const themeMode = useSettingsStore((s) => s.themeMode);
-  const showAfterPrayerShortcut = useSettingsStore((s) => s.showAfterPrayerShortcut);
-  const setShowAfterPrayerShortcut = useSettingsStore((s) => s.setShowAfterPrayerShortcut);
-  const setThemeMode = useSettingsStore((s) => s.setThemeMode);
-  const athkarFontSize = useSettingsStore((s) => s.athkarFontSize);
-  const setFontSize = useSettingsStore((s) => s.setAthkarFontSize);
-  const fontSizes: Array<number> = [16, 20, 24, 28, 32, 36, 40];
-  const anyEnabled = useSettingsStore(({ notifications: n }) => n.morningEnabled || n.eveningEnabled || n.sleepEnabled || n.fridayEnabled);
-  const [timeMethod, setTimeMethod] = useState<TimeMethod>('clock');
+  const [permission, setPermission] = useState<PermissionState>('checking');
+  const [canAskAgain, setCanAskAgain] = useState(true);
+
+  const lastPermissionRef = useRef<PermissionState>('checking');
+  const refreshPermission = useCallback(async () => {
+    const state = await getNotificationPermissionState();
+    const previous = lastPermissionRef.current;
+    lastPermissionRef.current = state.status;
+    setPermission(state.status);
+    setCanAskAgain(state.canAskAgain);
+    if (state.status === 'granted' && previous !== 'granted') {
+      // نية محفوظة أثناء الرفض تُجدول فور منح الصلاحية (وأول فتح للشاشة).
+      // لا إعادة جدولة كاملة عند كل عودة للواجهة والصلاحية ممنوحة أصلًا:
+      // إلغاء+جدولة متوازيان متكرران مخاطرة بلا مكسب.
+      try { await useSettingsStore.getState().rescheduleAllNotifications(); } catch { /* منصة بلا جدولة */ }
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshPermission();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshPermission();
+    });
+    return () => subscription.remove();
+  }, [refreshPermission]);
 
   const user = useAuthStore((s) => s.user);
   const signOut = useAuthStore((s) => s.signOut);
@@ -457,236 +968,147 @@ const SettingsScreen = () => {
   const authLoading = useAuthStore((s) => s.loading);
   const syncStatus = useAuthStore((s) => s.syncStatus);
   const syncError = useAuthStore((s) => s.syncError);
-
   const { status: updateStatus, errorMessage: updateErrorMessage, checkForUpdates, applyUpdate } = useUpdates();
-  const [permissionWarning, setPermissionWarning] = useState(false);
-  useEffect(() => {
-    let mounted = true;
-    const reconcile = async () => {
-      const granted = await useSettingsStore.getState().reconcileNotificationPermission();
-      if (!mounted) return;
-      setPermissionWarning(!granted);
-    };
-    void reconcile();
-    return () => { mounted = false; };
-  }, []);
 
-  const handleLogout = useCallback(async () => {
-    const message = 'هل أنت متأكد من تسجيل الخروج؟ سيتم محاولة رفع بياناتك قبل الخروج، وإن تعذّر الاتصال تبقى محفوظة على هذا الجهاز.';
+  const confirm = useCallback((title: string, message: string, actionLabel: string, action: () => void) => {
     if (Platform.OS === 'web') {
-      if (window.confirm(message)) await signOut();
+      if (window.confirm(message)) action();
     } else {
-      Alert.alert('تسجيل الخروج', message, [
+      Alert.alert(title, message, [
         { text: 'إلغاء', style: 'cancel' },
-        { text: 'تسجيل خروج', style: 'destructive', onPress: async () => { await signOut(); } },
+        { text: actionLabel, style: 'destructive', onPress: action },
       ]);
     }
-  }, [signOut]);
+  }, []);
+
+  const handleLogout = useCallback(() => {
+    confirm('تسجيل الخروج',
+      'هل أنت متأكد من تسجيل الخروج؟ سيتم محاولة رفع بياناتك قبل الخروج، وإن تعذّر الاتصال تبقى محفوظة على هذا الجهاز.',
+      'تسجيل خروج', () => { void signOut(); });
+  }, [confirm, signOut]);
 
   const deletedAthkar = useCustomZekrStore((s) => s.deletedAthkar);
   const restoreAllDeleted = useCustomZekrStore((s) => s.restoreAllDeleted);
   const deletedCount = Object.keys(deletedAthkar).length;
   const deletedLabel = pluralize(deletedCount, { one: 'ذكر محذوف', two: 'ذكران محذوفان', few: 'أذكار محذوفة', many: 'ذكرًا محذوفًا' });
 
-  const handleRestoreAll = useCallback(() => {
-    if (Platform.OS === 'web') {
-      if (window.confirm(`سيتم استعادة ${deletedLabel}. هل أنت متأكد؟`)) restoreAllDeleted();
-    } else {
-      Alert.alert('استعادة الأذكار', `سيتم استعادة ${deletedLabel}`, [
-        { text: 'إلغاء', style: 'cancel' },
-        { text: 'استعادة', onPress: restoreAllDeleted },
-      ]);
-    }
-  }, [deletedLabel, restoreAllDeleted]);
-
-  const handleGlobalReset = useCallback(() => {
-    const performReset = async () => {
-      await useSettingsStore.getState().clearStore();
-      useCustomZekrStore.getState().clearStore();
-      usePreferenceStore.getState().clearStore();
-      useTasbeehStore.getState().clearStore();
-      useStreakStore.getState().clearStore();
-      useCustomGroupsStore.getState().clearStore();
-      useReaderStore.getState().clearStore(); // وضع العرض ومرساة القراءة وإيصال التراجع
-      // BH2-08: residues the store clearStore() calls leave behind — a ward
-      // paused by the ignore gradient would keep suppressing the fresh
-      // default reminders, and the old search history / banner dismissal /
-      // custom moment windows would survive a "reset everything".
-      clearNotificationIgnoreState();
-      setMomentWindows(DEFAULT_MOMENT_WINDOWS);
-      setNightModeOverride(null);
+  // بطاقة النسخة تحتفظ بحالتها محليًا (آخر تجهيز/لقطة): بلا إعادة تركيب
+  // بعد التهيئة تبقى تعرض «آخر مرة جهّزت نسخة» وزر استرجاع لقطة مُسحتا
+  // فعلًا من التخزين (طبقة ٥، مقيس في Firefox).
+  const [resetEpoch, setResetEpoch] = useState(0);
+  const performReset = useCallback(async () => {
+    // كل خطوة تُحاوَل ولو فشلت سابقتها: تهيئة نصف منجزة بصمت أسوأ من
+    // خطأ معلن، والمستخدم أكّد حذف كل شيء لا بعضه (طبقة ٣).
+    const attempt = async (step: () => void | Promise<void>) => {
+      try { await step(); } catch { /* أكمل بقية المسح */ }
+    };
+    await attempt(() => useSettingsStore.getState().clearStore());
+    await attempt(() => useCustomZekrStore.getState().clearStore());
+    await attempt(() => usePreferenceStore.getState().clearStore());
+    await attempt(() => useTasbeehStore.getState().clearStore());
+    await attempt(() => useStreakStore.getState().clearStore());
+    await attempt(() => useCustomGroupsStore.getState().clearStore());
+    await attempt(() => useReaderStore.getState().clearStore());
+    await attempt(() => clearNotificationIgnoreState());
+    await attempt(() => setMomentWindows(DEFAULT_MOMENT_WINDOWS));
+    await attempt(() => setNightModeOverride(null));
+    await attempt(() => {
       const searchHistoryStorage = createMMKV({ id: 'search-history-storage' });
       searchHistoryStorage.remove(getOwnedStorageKey(SEARCH_HISTORY_KEY));
       searchHistoryStorage.remove(SEARCH_HISTORY_KEY);
       createMMKV({ id: 'banner-storage' }).remove('bannerDismissed');
-    };
-
-    if (Platform.OS === 'web') {
-      if (window.confirm('هل أنت متأكد من تهيئة التطبيق بالكامل؟ لا يمكن التراجع عن هذا الإجراء وسيتم حذف جميع البيانات والإحصائيات والتقدم والخط والمفضلة والإعدادات.')) {
-        performReset();
-      }
-    } else {
-      Alert.alert(
-        'إعادة ضبط التطبيق بالكامل',
-        'هل أنت متأكد من تهيئة التطبيق بالكامل؟ لا يمكن التراجع عن هذا الإجراء وسيتم حذف جميع البيانات والإحصائيات والتقدم والخط والمفضلة والإعدادات.',
-        [
-          { text: 'إلغاء', style: 'cancel' },
-          { text: 'إعادة ضبط كل شيء', style: 'destructive', onPress: performReset },
-        ]
-      );
-    }
+      removeOwnedValue(metaStorage, LAST_EXPORT_KEY);
+      removeOwnedValue(metaStorage, PRE_IMPORT_KEY);
+      removeOwnedValue(metaStorage, PRE_IMPORT_AT_KEY);
+      removeOwnedValue(metaStorage, PRE_IMPORT_PENDING_KEY);
+      removeOwnedValue(metaStorage, PRE_IMPORT_PENDING_AT_KEY);
+    });
+    setResetEpoch((epoch) => epoch + 1);
   }, []);
+
+  const handleGlobalReset = useCallback(() => {
+    confirm('تهيئة التطبيق بالكامل',
+      'سيتم حذف جميع البيانات والإحصائيات والتقدم والخط والمفضلة والإعدادات، كأن التطبيق ثُبّت لأول مرة. لا يمكن التراجع. إن أردت الاحتفاظ بشيء، ألغِ وصدّر نسخة احتياطية أولاً من القسم أعلاه.',
+      'إعادة ضبط كل شيء', () => { void performReset(); });
+  }, [confirm, performReset]);
 
   return (
     <SafeAreaView style={styles.container} edges={['bottom']}>
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        <Text style={styles.sectionTitle}>الحساب والمزامنة</Text>
+        <NowHeader permission={permission} />
+
+        <SectionTitle>اقرأ براحتك</SectionTitle>
+        <FontControl />
+        <AppearanceControl />
+        <ReaderModesControl />
+        <ShortcutControl />
+
+        <SectionTitle>يومك وتذكيراتك</SectionTitle>
+        <DayStrip />
+        {REMINDERS.map((def) => (
+          <ReminderRow key={def.id} def={def} permission={permission}
+            canAskAgain={canAskAgain} refreshPermission={refreshPermission} />
+        ))}
+
+        <SectionTitle>{user ? 'حسابك وبياناتك' : 'بياناتك على هذا الجهاز'}</SectionTitle>
         {user ? (
-          <View style={[glassStyles.glassPanel, styles.accountCard]}>
-            <View style={styles.accountHeader}>
-              <View style={styles.avatarCircle}>
-                <Ionicons accessible={false} name="person" size={24} color={colors.primary} />
-              </View>
-              <View style={styles.accountInfo}>
-                <Text style={styles.usernameText}>{user.user_metadata?.username || 'مستخدم الأذكار'}</Text>
-                <Text style={styles.emailText}>{user.email}</Text>
-              </View>
-            </View>
-            <View style={styles.badgeRow}>
-              <View style={[styles.badge, styles.badgeBorder]}>
-                <Ionicons accessible={false}
-                  name={syncStatus === 'synced' ? 'cloud-done-outline' : syncStatus === 'syncing' ? 'sync-outline' : 'cloud-offline-outline'}
-                  size={14} color={syncStatus === 'offline' ? colors.secondary : colors.primary} style={styles.badgeIcon} />
-                <Text style={[styles.badgeText, syncStatus === 'offline' && styles.offlineText]}>
-                  {syncStatus === 'synced' ? 'تمت المزامنة السحابية' : syncStatus === 'syncing' ? 'جارٍ رفع البيانات…' : 'المزامنة غير متاحة — محفوظ محلياً'}
-                </Text>
-              </View>
-              {syncError && (
-              <Pressable style={styles.syncRetryButton} onPress={retrySync} accessibilityRole="button" accessibilityLabel={`إعادة محاولة المزامنة: ${syncError}`}>
-                  <Text style={styles.syncRetryText}>{syncError} اضغط لإعادة المحاولة.</Text>
-                </Pressable>
-              )}
-            </View>
-            <Pressable style={({ pressed }) => [styles.logoutButton, pressed && styles.logoutPressed, authLoading && styles.loading]}
-              onPress={handleLogout} disabled={authLoading}>
-              {authLoading ? <ActivityIndicator size="small" color={colors.danger} /> : (
-                <>
-                  <Ionicons accessible={false} name="log-out-outline" size={18} color={colors.danger} style={styles.accountButtonIcon} />
-                  <Text style={styles.logoutButtonText}>تسجيل الخروج</Text>
-                </>
-              )}
+          <View style={styles.card}>
+            <Text style={styles.rowTitle}>{user.user_metadata?.username || 'مستخدم الأذكار'}</Text>
+            <Text style={styles.hint}>{user.email}</Text>
+            <Text style={styles.hint}>
+              {syncStatus === 'synced' ? 'تمت المزامنة السحابية.'
+                : syncStatus === 'syncing' ? 'جارٍ رفع البيانات…'
+                : 'المزامنة غير متاحة حاليًا — بياناتك محفوظة على هذا الجهاز.'}
+            </Text>
+            {syncError && (
+              <ChoicePill label="إعادة محاولة المزامنة"
+                accessibilityLabel={`إعادة محاولة المزامنة: ${syncError}`}
+                onPress={retrySync} />
+            )}
+            <Pressable style={[styles.dangerOutlineButton, authLoading && styles.disabledPill]}
+              onPress={handleLogout} disabled={authLoading}
+              accessibilityRole="button" accessibilityLabel="تسجيل الخروج من حسابك"
+              accessibilityState={{ disabled: authLoading, busy: authLoading }}>
+              {authLoading
+                ? <ActivityIndicator size="small" color={colors.dangerText} />
+                : <Text style={styles.dangerOutlineText}>تسجيل الخروج</Text>}
             </Pressable>
           </View>
         ) : (
-          <View style={[glassStyles.glassPanel, styles.guestCard]}>
-            <View style={styles.accountHeader}>
-              <View style={[styles.avatarCircle, styles.guestAvatar]}>
-                <Ionicons accessible={false} name="cloud-offline-outline" size={24} color={colors.secondary} />
-              </View>
-              <View style={styles.accountInfo}>
-                <Text style={styles.usernameText}>حساب زائر (غير مسجل)</Text>
-                <Text style={styles.guestWarningText}>بياناتك تُحفظ محلياً فقط وعرضة للضياع في حال حذف التطبيق.</Text>
-              </View>
-            </View>
-            <Pressable style={({ pressed }) => [styles.loginLinkButton, pressed && styles.pressed, glows.primary, styles.androidGlowFix]}
-              onPress={resetSkip}>
-              <Ionicons accessible={false} name="person-add-outline" size={18} color={colors.background} style={styles.accountButtonIcon} />
-              <Text style={styles.loginLinkButtonText}>إنشاء حساب أو تسجيل دخول</Text>
-            </Pressable>
-          </View>
-        )}
-
-        <Text style={styles.sectionTitle}>الأوقات والتذكيرات</Text>
-        <MomentWindowEditor />
-        <View style={styles.methodRow}>
-          <ChoicePill label="الساعة" selected={timeMethod === 'clock'} onPress={() => setTimeMethod('clock')} />
-          <ChoicePill label="من عادتي" selected={timeMethod === 'habit'} onPress={() => setTimeMethod('habit')} />
-          <ChoicePill label="أوقات الصلاة — قريباً" disabled />
-        </View>
-        {permissionWarning && anyEnabled && (
-          <Text style={styles.permissionWarning}>صلاحية الإشعارات غير مفعّلة من إعدادات الجهاز. فعّلها ثم أعد تشغيل التذكير.</Text>
-        )}
-        <NotificationRow ward="morning" timeMethod={timeMethod} title="أذكار الصباح" icon="sunny-outline" enabledKey="morningEnabled" hourKey="morningHour" minuteKey="morningMinute" />
-        <NotificationRow ward="evening" timeMethod={timeMethod} title="أذكار المساء" icon="partly-sunny-outline" enabledKey="eveningEnabled" hourKey="eveningHour" minuteKey="eveningMinute" />
-        <NotificationRow ward="sleep" timeMethod={timeMethod} title="أذكار النوم" icon="moon-outline" enabledKey="sleepEnabled" hourKey="sleepHour" minuteKey="sleepMinute" />
-        <NotificationRow title="يوم الجمعة" icon="calendar-outline" enabledKey="fridayEnabled" hourKey="fridayHour" minuteKey="fridayMinute" />
-        <Text style={styles.hint}>{`إذا تجاهلت تذكيراً ${pluralize(3, { one: 'مرة', two: 'مرتان', few: 'مرات', many: 'مرة' })} متتالية يتوقف أسبوعاً، ثم يعود بتذكير أسبوعي واحد.`}</Text>
-
-        <Text style={styles.sectionTitle}>القراءة والمظهر</Text>
-        <View style={[glassStyles.glassPanel, styles.shortcutSetting, fontScale > 1.3 && styles.shortcutSettingLargeText]}>
-          <View style={styles.shortcutSettingTextGroup}>
-            <Text style={styles.shortcutSettingTitle}>اختصار أذكار بعد السلام</Text>
-            <Text style={styles.shortcutSettingDescription}>
-              إظهار اختصار الفئة أسفل الورد الرئيسي في شاشة الآن.
+          <View style={styles.card}>
+            <Text style={styles.rowTitle}>تقرأ كزائر — بلا حساب، وبلا حاجة إليه</Text>
+            <Text style={styles.hint}>
+              بياناتك محفوظة على هذا الجهاز فقط؛ حذف التطبيق يزيلها ما لم تصدّر نسخة احتياطية أو تنشئ حسابًا للمزامنة. كل إعدادات هذه الشاشة تعمل كاملة دون حساب.
             </Text>
-          </View>
-          <Switch
-            value={showAfterPrayerShortcut}
-            onValueChange={setShowAfterPrayerShortcut}
-            trackColor={{ false: colors.track, true: colors.primary }}
-            thumbColor={colors.textPrimary}
-            style={styles.shortcutSwitch}
-            accessibilityRole="switch"
-            accessibilityLabel="إظهار اختصار أذكار بعد السلام"
-            accessibilityHint="إظهار اختصار الفئة أسفل الورد الرئيسي في شاشة الآن"
-            accessibilityState={{ checked: showAfterPrayerShortcut }}
-          />
-        </View>
-        <Text style={styles.sliderLabel}>حجم خط الأذكار</Text>
-        <View style={styles.fontSizeRow}>
-          {fontSizes.map((size) => (
-            <FontPill key={size} size={size} currentSize={athkarFontSize} onPress={() => setFontSize(size)} />
-          ))}
-        </View>
-        <View style={[glassStyles.glassPanel, styles.sliderContainer]}>
-          <Text style={styles.sliderLabel}>تعديل دقيق ({toArabicDigits(athkarFontSize)})</Text>
-          <Slider style={styles.slider} minimumValue={16} maximumValue={60} step={1} value={athkarFontSize}
-            onValueChange={setFontSize} minimumTrackTintColor={colors.primary} maximumTrackTintColor={colors.surfaceBorder}
-            thumbTintColor={colors.textPrimary} />
-        </View>
-        <View style={[glassStyles.glassPanel, styles.previewCard]}>
-          <Text style={[styles.previewText, { fontSize: athkarFontSize, lineHeight: athkarFontSize * 1.8 }]}>
-            بِسْمِ اللَّهِ الرَّحْمَنِ الرَّحِيمِ
-            (هذا نص تجريبي لمعاينة الحجم والمحاذاة، سيتم تطبيقه على جميع الأذكار في التطبيق)
-          </Text>
-        </View>
-        <Text style={styles.cardLabel}>المظهر</Text>
-        <View style={styles.alignmentRow}>
-          <AlignmentPill title="داكن" isActive={themeMode === 'dark'} onPress={() => setThemeMode('dark')} />
-          <AlignmentPill title="فاتح" isActive={themeMode === 'light'} onPress={() => setThemeMode('light')} />
-        </View>
-
-        <Text style={styles.sectionTitle}>البيانات</Text>
-        <BackupCard />
-        {deletedCount > 0 && (
-          <View style={[glassStyles.glassPanel, styles.restoreSection]}>
-            <View style={styles.restoreHeader}>
-              <Ionicons accessible={false} name="trash-outline" size={18} color={colors.dangerText} style={styles.actionIcon} />
-              <Text style={styles.restoreSectionTitle}>إدارة الأذكار المحذوفة</Text>
-            </View>
-            <Text style={styles.restoreCountText}>{`يوجد ${deletedLabel}`}</Text>
-            <Pressable style={({ pressed }) => [styles.restoreButton, pressed && styles.pressed]} onPress={handleRestoreAll}
-              accessible={true} accessibilityLabel="استعادة جميع الأذكار المحذوفة" accessibilityRole="button">
-              <Ionicons accessible={false} name="refresh-outline" size={18} color={colors.background} style={styles.actionIcon} />
-              <Text style={styles.restoreButtonText}>استعادة جميع الأذكار</Text>
-            </Pressable>
+            <ChoicePill label="إنشاء حساب أو تسجيل دخول للمزامنة"
+              accessibilityLabel="إنشاء حساب أو تسجيل دخول لمزامنة بياناتك، وهو اختياري"
+              onPress={resetSkip} />
           </View>
         )}
-        <Text style={styles.cardLabel}>تحديثات التطبيق</Text>
+        <BackupCard key={`${user?.id ?? 'guest'}-${resetEpoch}`} />
+        {deletedCount > 0 && (
+          <View style={styles.card}>
+            <Text accessibilityRole="header" style={styles.cardTitle}>الأذكار المحذوفة</Text>
+            <Text style={styles.hint}>{`يوجد ${deletedLabel} يمكنك استعادته.`}</Text>
+            <ChoicePill label="استعادة جميع الأذكار المحذوفة"
+              onPress={() => confirm('استعادة الأذكار المحذوفة',
+                `سيتم استعادة ${deletedLabel}.`, 'استعادة', restoreAllDeleted)} />
+          </View>
+        )}
+        <Text accessibilityRole="header" style={styles.cardTitle}>تحديثات التطبيق</Text>
         <UpdateCheckRow status={updateStatus} errorMessage={updateErrorMessage}
           onPress={updateStatus === 'available' ? applyUpdate : checkForUpdates} />
-        <Text style={styles.cardLabel}>إعادة ضبط التطبيق</Text>
-        <View style={[glassStyles.glassPanel, styles.resetSection]}>
-          <View style={styles.restoreHeader}>
-            <Ionicons accessible={false} name="warning-outline" size={18} color={colors.danger} style={styles.actionIcon} />
-            <Text style={styles.resetSectionTitle}>تهيئة التطبيق بالكامل</Text>
-          </View>
-          <Text style={styles.restoreCountText}>
-            سيتم تصفير كل شيء للتطبيق كأنه تم تثبيته لأول مرة (حذف التقدم اليومي، السلاسل، التحليلات، الإعدادات، المفضلة، والتعديلات بالكامل).
+
+        <SectionTitle>منطقة الخطر</SectionTitle>
+        <View style={[styles.card, styles.dangerCard]}>
+          <Text style={styles.dangerTitle}>تهيئة التطبيق بالكامل</Text>
+          <Text style={styles.hint}>
+            تصفير كل شيء كأنه ثُبّت لأول مرة: التقدم والسلاسل والإحصائيات والإعدادات والمفضلة والتعديلات. صدّر نسخة احتياطية أولاً إن أردت الاحتفاظ بها.
           </Text>
-          <Pressable style={({ pressed }) => [styles.resetButton, pressed && styles.pressed]} onPress={handleGlobalReset}
-            accessible={true} accessibilityLabel="تهيئة التطبيق بالكامل" accessibilityRole="button">
-            <Ionicons accessible={false} name="trash-bin-outline" size={18} color={colors.white} style={styles.actionIcon} />
+          <Pressable style={styles.resetButton} onPress={handleGlobalReset}
+            accessibilityRole="button"
+            accessibilityLabel="تهيئة التطبيق بالكامل وحذف كل البيانات، مع تأكيد قبل التنفيذ">
+            <Ionicons accessible={false} name="trash-bin-outline" size={18} color={colors.white} />
             <Text style={styles.resetButtonText}>إعادة تعيين كافة البيانات</Text>
           </Pressable>
         </View>
@@ -699,158 +1121,162 @@ export default SettingsScreen;
 
 const createScreenStyles = (colors: Colors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  scrollContent: { padding: spacing.lg, paddingBottom: spacing.xl },
+  scrollContent: { padding: spacing.lg, paddingBottom: spacing.xl, gap: spacing.md },
+  headerCard: { gap: spacing.xs, paddingTop: spacing.sm },
+  screenTitle: {
+    fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.xl,
+    color: colors.textPrimary, textAlign: 'auto', writingDirection: 'rtl',
+  },
+  nowLine: {
+    fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base,
+    color: colors.textPrimary, textAlign: 'auto', writingDirection: 'rtl',
+  },
+  nowSub: {
+    fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm,
+    color: colors.textSecondary, textAlign: 'auto', writingDirection: 'rtl',
+  },
   sectionTitle: {
-    fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm,
-    color: colors.textSecondary, textAlign: 'auto', writingDirection: 'rtl', marginBottom: spacing.sm, marginTop: spacing.lg,
+    fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.lg,
+    color: colors.textPrimary, textAlign: 'auto', writingDirection: 'rtl', marginTop: spacing.lg,
   },
-  cardLabel: {
-    fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm,
-    color: colors.textSecondary, textAlign: 'auto', writingDirection: 'rtl', marginBottom: spacing.sm, marginTop: spacing.lg,
+  card: {
+    backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.surfaceBorder,
+    borderRadius: radius.lg, padding: spacing.md, gap: spacing.sm,
   },
-  shortcutSetting: {
-    minHeight: 72,
-    padding: spacing.md,
-    marginBottom: spacing.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
+  cardTitle: {
+    fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base,
+    color: colors.textPrimary, textAlign: 'auto', writingDirection: 'rtl',
   },
-  shortcutSettingLargeText: {
-    flexDirection: 'column',
-    alignItems: 'stretch',
+  rowTitle: {
+    fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base,
+    color: colors.textPrimary, textAlign: 'auto', writingDirection: 'rtl', flexShrink: 1,
   },
-  shortcutSettingTextGroup: {
-    flex: 1,
-    flexShrink: 1,
-    minWidth: 180,
-  },
-  shortcutSettingTitle: {
-    fontFamily: typography.fonts.uiBold,
-    fontSize: typography.sizes.base,
-    lineHeight: typography.sizes.base * typography.lineHeights.ui,
-    color: colors.textPrimary,
-    textAlign: 'auto', writingDirection: 'rtl',
-  },
-  shortcutSettingDescription: {
-    marginTop: spacing.xs,
-    fontFamily: typography.fonts.ui,
-    fontSize: typography.sizes.sm,
-    lineHeight: typography.sizes.sm * typography.lineHeights.ui,
-    color: colors.textSecondary,
-    textAlign: 'auto', writingDirection: 'rtl',
-  },
-  shortcutSwitch: {
-    minWidth: 51,
-    minHeight: 48,
-    alignSelf: 'center',
-  },
-  permissionWarning: {
-    fontFamily: typography.fonts.ui, fontSize: typography.sizes.xs, color: colors.dangerText, textAlign: 'auto', writingDirection: 'rtl',
-    lineHeight: typography.sizes.xs * typography.lineHeights.ui, marginBottom: spacing.sm,
-  },
-  windowEditor: { padding: spacing.md, gap: spacing.md },
-  windowRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'flex-start', gap: spacing.sm },
-  windowLabel: { width: '100%', fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, textAlign: 'auto', writingDirection: 'rtl' },
-  windowBound: { flex: 1, minWidth: 0, gap: spacing.xs },
-  methodRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginVertical: spacing.md },
-  typeRow: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  choicePill: { flexShrink: 1, maxWidth: '100%', borderWidth: 1, borderColor: colors.textSecondary, backgroundColor: colors.surface, borderRadius: radius.full,
-    alignItems: 'center', justifyContent: 'center', minHeight: 48, minWidth: 48, paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
-  selectedPill: { borderColor: colors.primary, backgroundColor: colors.primary },
-  disabledPill: { opacity: 0.5 },
-  choiceText: { color: colors.textPrimary, fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, textAlign: 'center', flexShrink: 1 },
-  selectedText: { color: colors.background },
-  habitRow: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  hint: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.xs, color: colors.textSecondary, textAlign: 'auto', writingDirection: 'rtl' },
-  backupCard: { padding: spacing.md, gap: spacing.sm },
-  backupScope: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary,
-    textAlign: 'auto', writingDirection: 'rtl', lineHeight: typography.sizes.sm * 1.75 },
-  importInput: { minHeight: 90, padding: spacing.sm, textAlignVertical: 'top', textAlign: 'right' /* TextInput: فيزيائي، صحيح على الجهاز — لا يُقلب */, color: colors.textPrimary,
-    fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, backgroundColor: colors.surfaceHighlight,
-    borderColor: colors.surfaceBorder, borderWidth: 1, borderRadius: radius.md },
-  statusText: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.primary, textAlign: 'auto', writingDirection: 'rtl' },
-  errorText: { color: colors.dangerText },
-  notificationRow: { flexDirection: 'row', justifyContent: 'flex-start', alignItems: 'center', padding: spacing.md,
-    marginBottom: spacing.sm, flexWrap: 'wrap', gap: spacing.sm },
-  rowTitleContainer: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: spacing.sm },
-  rowTitle: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.base, color: colors.textPrimary,
-    textAlign: 'auto', writingDirection: 'rtl', flexShrink: 1 },
-  rowControls: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', maxWidth: '100%', gap: spacing.sm },
-  switchControl: { flexShrink: 0 },
-  timePickerContainer: { flexDirection: 'row', alignItems: 'center', flexWrap: 'nowrap', maxWidth: '100%', gap: spacing.xs },
-  timeInput: {
+  rowValue: {
     fontFamily: typography.fonts.ui, fontSize: typography.sizes.base,
-    color: colors.textPrimary, backgroundColor: colors.surfaceHighlight,
-    borderWidth: 1, borderColor: colors.textSecondary,
-    borderRadius: radius.sm, paddingVertical: spacing.xs, paddingHorizontal: spacing.sm,
-    textAlign: 'center', width: 76, minWidth: 64, flexShrink: 1, minHeight: 48,
+    color: colors.primary, textAlign: 'auto', writingDirection: 'rtl',
   },
-  timeInputDisabled: { opacity: 0.4 },
-  ampmButton: { flexShrink: 0, justifyContent: 'center', alignItems: 'center', borderRadius: radius.sm, paddingHorizontal: spacing.sm,
-    minWidth: 48, minHeight: 48, backgroundColor: colors.surfaceHighlight, borderWidth: 1, borderColor: colors.textSecondary },
-  ampmButtonAm: { borderColor: colors.textSecondary },
-  ampmButtonPm: { borderColor: colors.textSecondary },
-  ampmButtonDisabled: { opacity: 0.4 },
-  ampmText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.textPrimary },
-  fontSizeRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: spacing.sm },
-  alignmentRow: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: spacing.md, marginBottom: spacing.md },
-  alignmentPillWrapper: { flex: 1, minWidth: 96, minHeight: 48 },
-  alignmentText: { fontSize: typography.sizes.sm },
-  fontPillWrapper: { flexGrow: 1, flexBasis: 60, maxWidth: 76, minWidth: 48, minHeight: 48 },
-  fontPill: { minHeight: 48, borderRadius: radius.full, borderWidth: 1, borderColor: colors.textSecondary, justifyContent: 'center', alignItems: 'center', width: '100%', paddingVertical: spacing.xs },
-  fontPillText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base },
-  androidGlowFix: { borderWidth: 1.5, borderColor: colors.primary },
-  previewCard: { padding: spacing.lg, borderStartWidth: 3, borderStartColor: colors.primary },
+  hint: {
+    fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm,
+    color: colors.textSecondary, textAlign: 'auto', writingDirection: 'rtl', flexShrink: 1,
+  },
+  stateShort: {
+    fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm,
+    color: colors.textPrimary, textAlign: 'auto', writingDirection: 'rtl', flexShrink: 1,
+  },
+  statusText: {
+    fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm,
+    color: colors.primary, textAlign: 'auto', writingDirection: 'rtl',
+  },
+  choicePill: {
+    flexShrink: 1, maxWidth: '100%', borderWidth: 1, borderColor: colors.textSecondary,
+    backgroundColor: colors.surface, borderRadius: radius.full, alignItems: 'center',
+    justifyContent: 'center', minHeight: 48, minWidth: 48,
+    paddingHorizontal: spacing.md, paddingVertical: spacing.xs,
+  },
+  selectedPill: { borderColor: colors.primary, backgroundColor: colors.primary },
+  compactPill: { paddingHorizontal: spacing.sm },
+  growPill: { flexGrow: 1, flexBasis: 120 },
+  disabledPill: { opacity: 0.5 },
+  choiceText: {
+    color: colors.textPrimary, fontFamily: typography.fonts.uiBold,
+    fontSize: typography.sizes.sm, textAlign: 'center', flexShrink: 1,
+  },
+  selectedText: { color: colors.onAccent },
+  // الخط والمعاينة
+  previewBox: {
+    direction: 'rtl',
+    // الحافة الفيزيائية اليمنى هي بداية السطر العربي على كل منصة (الويب لا يفرض RTL).
+    borderRightWidth: 3, borderRightColor: colors.primary,
+    paddingRight: spacing.md, paddingVertical: spacing.xs,
+  },
   previewText: {
-    fontFamily: typography.fonts.athkar, color: colors.textPrimary,
-    // المحاذاة الطبيعية (يمين للعربية) — 'right' يعكسها React Native على Android مع RTL فتظهر يساراً.
+    fontFamily: typography.fonts.athkar, color: colors.textAthkar,
     textAlign: 'auto', writingDirection: 'rtl',
   },
-  restoreSection: { marginTop: spacing.xl, padding: spacing.md, borderColor: colors.dangerTextBorder },
-  restoreHeader: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.xs, marginBottom: spacing.xs, justifyContent: 'flex-start' },
-  restoreSectionTitle: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.dangerText, textAlign: 'auto', writingDirection: 'rtl' },
-  restoreCountText: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary,
-    textAlign: 'auto', writingDirection: 'rtl', marginBottom: spacing.md },
-  restoreButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, backgroundColor: colors.primary,
-    minHeight: 48, minWidth: 48, borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
-  restoreButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.background, textAlign: 'auto', writingDirection: 'rtl' },
-  sliderContainer: { padding: spacing.md, marginBottom: spacing.md, alignItems: 'center' },
+  fontRow: { direction: 'rtl', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
+  bigStep: {
+    width: 64, height: 64, borderRadius: radius.full, borderWidth: 1,
+    borderColor: colors.primary, backgroundColor: colors.primarySurface,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  bigStepText: { fontFamily: typography.fonts.uiBold, fontSize: 32, color: colors.primary },
+  fontValueBox: { alignItems: 'center', flexShrink: 1 },
+  fontValue: { fontFamily: typography.fonts.uiBold, fontSize: 36, color: colors.textPrimary },
+  fontRange: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary },
   slider: { width: '100%', height: 48 },
-  sliderLabel: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary, marginBottom: spacing.sm },
-  resetSection: { marginTop: spacing.xl, padding: spacing.md, borderColor: colors.dangerSoftBorder },
-  resetSectionTitle: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.danger, textAlign: 'auto', writingDirection: 'rtl' },
-  resetButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, backgroundColor: colors.danger,
-    minHeight: 48, minWidth: 48, borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
-  resetButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.white, textAlign: 'auto', writingDirection: 'rtl' },
-  accountCard: { padding: spacing.md, marginBottom: spacing.md },
-  guestCard: { padding: spacing.md, marginBottom: spacing.md, borderColor: colors.secondarySoftBorder },
-  accountHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  avatarCircle: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.primarySurface, justifyContent: 'center', alignItems: 'center' },
-  guestAvatar: { backgroundColor: colors.secondarySurface },
-  accountInfo: { flex: 1, minWidth: 0, alignItems: 'flex-start' },
-  usernameText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary, textAlign: 'auto', writingDirection: 'rtl', width: '100%' },
-  emailText: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary, textAlign: 'auto', writingDirection: 'rtl', width: '100%', marginTop: 2 },
-  guestWarningText: { fontFamily: typography.fonts.ui, fontSize: 12, color: colors.textSecondary, textAlign: 'auto', writingDirection: 'rtl', width: '100%', marginTop: 4, lineHeight: 16 },
-  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm },
-  badge: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: spacing.xs, borderWidth: 1, borderRadius: radius.full, paddingVertical: 2, paddingHorizontal: spacing.sm },
-  badgeBorder: { borderColor: colors.primarySoftBorder },
-  badgeIcon: { flexShrink: 0 },
-  accountButtonIcon: { flexShrink: 0 },
-  actionIcon: { flexShrink: 0 },
-  badgeText: { fontFamily: typography.fonts.ui, fontSize: 10, color: colors.primary, flexShrink: 1 },
-  offlineText: { color: colors.secondary },
-  syncRetryButton: { minHeight: 48, minWidth: 48, justifyContent: 'center', flexShrink: 1 },
-  syncRetryText: { fontFamily: typography.fonts.ui, fontSize: 12, lineHeight: 18, color: colors.dangerText, textAlign: 'auto', writingDirection: 'rtl' },
-  logoutButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, borderWidth: 1, borderColor: colors.dangerBorder,
-    borderRadius: radius.md, minHeight: 48, paddingVertical: spacing.sm, marginTop: spacing.md, backgroundColor: colors.dangerSurface },
-  pressed: { opacity: 0.85 },
-  logoutPressed: { opacity: 0.8 },
-  loading: { opacity: 0.6 },
-  logoutButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.danger },
-  loginLinkButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, backgroundColor: colors.primary,
-    minHeight: 48, minWidth: 48, borderRadius: radius.md, paddingVertical: spacing.sm, marginTop: spacing.md },
-  loginLinkButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.background },
+  sliderEnds: { direction: 'rtl', flexDirection: 'row', justifyContent: 'space-between' },
+  // المظهر
+  appearanceRow: { direction: 'rtl', flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  appearanceOption: {
+    flexGrow: 1, flexBasis: 140, minHeight: 48, borderWidth: 1,
+    borderColor: colors.surfaceBorder, borderRadius: radius.md,
+    padding: spacing.sm, gap: spacing.xs,
+  },
+  appearanceSelected: { borderColor: colors.primary, borderWidth: 2 },
+  swatchRow: { flexDirection: 'row', gap: spacing.xs },
+  swatch: { width: 28, height: 28, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.surfaceBorder },
+  appearanceLabel: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.textPrimary, textAlign: 'auto', writingDirection: 'rtl' },
+  appearanceDetail: { fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm, color: colors.textSecondary, textAlign: 'auto', writingDirection: 'rtl' },
+  // واجهات القراءة والمفاتيح
+  readerRow: { gap: spacing.sm },
+  readerRowButton: {
+    direction: 'rtl', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center',
+    justifyContent: 'space-between', gap: spacing.sm, minHeight: 48,
+  },
+  readerOptions: { gap: spacing.sm },
+  switchRow: { direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: spacing.md, flexWrap: 'wrap' },
+  switchTextGroup: { flex: 1, minWidth: 160, gap: 2 },
+  // شريط اليوم
+  stripWrap: { gap: spacing.xs },
+  strip: {
+    // بداية اليوم يمينًا مع اتجاه القراءة على كل منصة (الويب لا يفرض RTL).
+    direction: 'rtl',
+    flexDirection: 'row', height: 28, borderRadius: radius.full,
+    overflow: 'hidden', position: 'relative',
+  },
+  stripSegment: { height: '100%' },
+  nowMarker: {
+    position: 'absolute', top: 0, bottom: 0, width: 3, transform: [{ translateX: -1.5 }],
+  },
+  stripEnds: { direction: 'rtl', flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm },
+  momentRow: { gap: spacing.sm, borderTopWidth: 1, borderTopColor: colors.surfaceBorder, paddingTop: spacing.sm },
+  momentRowHead: { direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
+  momentDot: { width: 16, height: 16, borderRadius: 8 },
+  momentEditor: { gap: spacing.sm },
+  boundRow: { gap: spacing.xs },
+  boundLabel: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.textPrimary, textAlign: 'auto', writingDirection: 'rtl' },
+  boundControls: { direction: 'rtl', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs },
+  timeButton: {
+    minHeight: 48, minWidth: 88, borderWidth: 1, borderColor: colors.textSecondary,
+    borderRadius: radius.md, backgroundColor: colors.surfaceHighlight,
+    alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.sm,
+  },
+  timeButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.textPrimary },
+  // التذكيرات والنسخة
+  reminderControls: { direction: 'rtl', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
+  pasteBox: { gap: spacing.sm },
+  importInput: {
+    minHeight: 90, padding: spacing.sm, textAlignVertical: 'top',
+    color: colors.textPrimary, fontFamily: typography.fonts.ui, fontSize: typography.sizes.sm,
+    backgroundColor: colors.surfaceHighlight, borderColor: colors.surfaceBorder,
+    borderWidth: 1, borderRadius: radius.md,
+  },
+  diffBox: {
+    gap: spacing.xs, borderWidth: 1, borderColor: colors.primarySoftBorder,
+    borderRadius: radius.md, padding: spacing.md, backgroundColor: colors.primarySurfaceSoft,
+  },
+  dangerCard: { borderColor: colors.dangerSoftBorder },
+  dangerTitle: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.dangerText, textAlign: 'auto', writingDirection: 'rtl' },
+  dangerOutlineButton: {
+    minHeight: 48, borderWidth: 1, borderColor: colors.dangerBorder,
+    borderRadius: radius.md, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.dangerSurface, paddingVertical: spacing.sm,
+  },
+  dangerOutlineText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.sm, color: colors.dangerText },
+  resetButton: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm,
+    backgroundColor: colors.danger, minHeight: 48, borderRadius: radius.md,
+    paddingVertical: spacing.sm, paddingHorizontal: spacing.md,
+  },
+  resetButtonText: { fontFamily: typography.fonts.uiBold, fontSize: typography.sizes.base, color: colors.white },
 });

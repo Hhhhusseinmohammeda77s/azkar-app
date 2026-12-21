@@ -9,6 +9,7 @@ import {
 import { createGlassStyles } from '@/utils/glassStyles';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { getCurrentMoment, useMomentClock, useMomentSettings } from '@/utils/moments';
+import { resolveThemeLadder } from '@/utils/settingsUx';
 
 type AnyStyles = Record<string, ViewStyle | TextStyle | ImageStyle>;
 
@@ -17,17 +18,25 @@ type AnyStyles = Record<string, ViewStyle | TextStyle | ImageStyle>;
 // lineHeight must NOT be multiplied manually — that double-scales (review R1).
 // fontScale is exposed only for layout adaptations (wrapping, growing bars).
 export const useAppTheme = () => {
-  const mode = useSettingsStore((state) => state.themeMode);
+  const choice = useSettingsStore((state) => state.themeMode);
   const systemReduceMotion = useReducedMotion();
   const { fontScale } = useWindowDimensions();
   const { nightModeOverride } = useMomentSettings();
   const now = useMomentClock();
   const moment = getCurrentMoment(now);
-  const quietNight = moment === 'night' && nightModeOverride === true;
+  // سلّم الأسبقية (جولة ٣): الصريح يربح على الليل، «يتبع اللحظة» وحده يسلّم،
+  // وتقليل حركة النظام لا يُنقض أبدًا.
+  const { effectiveMode, reduceMotion, nightYielded } = resolveThemeLadder({
+    choice,
+    moment,
+    systemReduceMotion,
+  });
+  // الليل الهادئ الأشدّ (سطوع أقل) لا يفرض نفسه على فاتح صريح.
+  const quietNight = moment === 'night' && nightModeOverride === true && effectiveMode === 'dark';
 
   return useMemo(() => {
-    const colors = getMomentColors(moment, mode, quietNight);
-    const glows = getMomentGlows(moment, mode);
+    const colors = getMomentColors(moment, effectiveMode, quietNight);
+    const glows = getMomentGlows(moment, effectiveMode);
     const glassStyles = createGlassStyles(colors);
     const styleCache = new WeakMap<object, unknown>();
     const createStyles = <T>(factory: (palette: Colors) => T): T => {
@@ -40,14 +49,14 @@ export const useAppTheme = () => {
       return styles as T;
     };
 
-    // Night always disables decorative motion. Elsewhere, follow the OS setting.
-    const reduceMotion = moment === 'night' || systemReduceMotion;
     // The reading screen can opt into this extra step only in quiet night mode.
     const athkarFontSizeAdjustment = quietNight ? 4 : 0;
 
     return {
-      mode: moment === 'night' ? 'dark' : mode,
-      baseMode: mode,
+      mode: effectiveMode,
+      baseMode: effectiveMode,
+      themeChoice: choice,
+      nightYielded,
       moment,
       quietNight,
       fontScale,
@@ -58,5 +67,5 @@ export const useAppTheme = () => {
       glassStyles,
       createStyles,
     };
-  }, [mode, moment, quietNight, systemReduceMotion, fontScale]);
+  }, [choice, effectiveMode, moment, nightYielded, quietNight, reduceMotion, fontScale]);
 };

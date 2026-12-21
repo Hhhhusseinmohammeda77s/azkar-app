@@ -130,7 +130,11 @@ try {
         // Use the defaults if the persisted settings cannot be read.
       }
 
-      evaluateReminderIgnores(settings);
+      // بلا صلاحية لم يصل تذكير أصلًا فلا «تجاهل» يُحسب ولا إيقاف يتراكم
+      // على نية محفوظة؛ العدّ يبدأ حين يصل التذكير فعلًا (طبقة ٣).
+      void hasNotificationPermission().then((granted) => {
+        if (granted) evaluateReminderIgnores(settings);
+      }).catch(() => {});
     } catch {
       // Foreground transitions must succeed even if a store is unavailable.
     }
@@ -179,6 +183,22 @@ export const requestNotificationPermission = async (): Promise<boolean> => {
     return finalStatus === 'granted';
   } catch {
     return false;
+  }
+};
+
+/** حالة الصلاحية كاملة: زر الإصلاح يفرّق بين طلب أول مرة وإعدادات النظام. */
+export const getNotificationPermissionState = async (): Promise<{
+  status: 'granted' | 'denied' | 'undetermined';
+  canAskAgain: boolean;
+}> => {
+  try {
+    const { status, canAskAgain } = await Notifications.getPermissionsAsync();
+    return {
+      status: status === 'granted' ? 'granted' : status === 'denied' ? 'denied' : 'undetermined',
+      canAskAgain: canAskAgain !== false,
+    };
+  } catch {
+    return { status: 'undetermined', canAskAgain: true };
   }
 };
 
@@ -247,7 +267,22 @@ export const handleNotificationAction = async (
 
 let scheduleRevision = 0;
 
-export const scheduleAllNotifications = async (
+// تسلسل الجدولة والإلغاء: فحص revision قبل scheduleNotificationAsync لا
+// يكفي — عملية بدأت فعلًا قد تهبط بعد إلغاء/جدولة أحدث فتُحيي تذكيرًا
+// مطفأً أو تكرّره. طابور واحد يجعل كل عملية ذرّية بالنسبة لأخواتها.
+let scheduleQueue: Promise<unknown> = Promise.resolve();
+const enqueueSchedule = <T,>(operation: () => Promise<T>): Promise<T> => {
+  const run = scheduleQueue.then(operation, operation);
+  scheduleQueue = run.catch(() => {});
+  return run;
+};
+
+export const scheduleAllNotifications = (
+  settings: NotificationSettings,
+  reminderTypes?: Partial<Record<Ward, 'quiet' | 'alarm'>>
+): Promise<void> => enqueueSchedule(() => scheduleAllNow(settings, reminderTypes));
+
+const scheduleAllNow = async (
   settings: NotificationSettings,
   reminderTypes?: Partial<Record<Ward, 'quiet' | 'alarm'>>
 ): Promise<void> => {
@@ -278,9 +313,11 @@ export const scheduleAllNotifications = async (
 
     const now = new Date();
     if ((pausedUntil[ward] ?? 0) > now.getTime()) {
-      const date = new Date(now.getTime());
-      date.setDate(date.getDate() + 7);
+      // موعد العودة المعلن في الصف هو المجدول فعلاً: أول وقت تذكير
+      // عند انتهاء الإيقاف أو بعده — لا «بعد ٧ أيام من آخر إعادة جدولة».
+      const date = new Date(pausedUntil[ward]!);
       date.setHours(hour, minute, 0, 0);
+      if (date.getTime() < pausedUntil[ward]!) date.setDate(date.getDate() + 1);
       await schedule({
         content,
         trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, channelId, date },
@@ -320,7 +357,7 @@ export const scheduleAllNotifications = async (
 
 // ─── إلغاء جميع الإشعارات ────────────────────────────────────
 
-export const cancelAllNotifications = async (): Promise<void> => {
+export const cancelAllNotifications = (): Promise<void> => enqueueSchedule(async () => {
   scheduleRevision++;
   await Notifications.cancelAllScheduledNotificationsAsync();
-};
+});

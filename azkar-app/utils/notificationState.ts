@@ -45,6 +45,15 @@ export const writeIgnoreState = (state: NotificationIgnoreState): void => {
   getIgnoreStorage().set('ignoreState', JSON.stringify(state));
 };
 
+/** تفعيل/تغيير وقت بعد مرور موعد اليوم: لا يُحسب تجاهلًا لليوم، فالتذكير
+ *  لم يمرّ وهو مفعّل أصلًا (طبقة ٣). */
+export const markWardCountedToday = (ward: ReminderWard, today: string): void => {
+  const state = readIgnoreState();
+  if (state.lastCountedDate[ward] === today) return;
+  state.lastCountedDate[ward] = today;
+  writeIgnoreState(state);
+};
+
 // BH2-08: global "reset everything" must also drop the ignore gradient's
 // pauses, or a ward paused up to 7 days keeps suppressing fresh reminders.
 export const clearNotificationIgnoreState = (): void => {

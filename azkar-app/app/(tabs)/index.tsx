@@ -74,7 +74,7 @@ const clockTime = (date: Date) => {
 };
 
 export default function NowScreen() {
-  const { colors, quietNight, createStyles, fontScale } = useAppTheme();
+  const { colors, quietNight, createStyles, fontScale, mode, reduceMotion } = useAppTheme();
   const styles = createStyles(createScreenStyles);
   const router = useRouter();
   const now = useMomentClock();
@@ -403,7 +403,7 @@ export default function NowScreen() {
           </Pressable>
         )}
 
-        {moment === 'night' && (
+        {moment === 'night' && mode === 'dark' && (
           <Pressable
             onPress={toggleQuietNight}
             style={({ pressed }) => [styles.quietButton, pressed && styles.pressed]}
@@ -416,7 +416,7 @@ export default function NowScreen() {
             <View style={styles.quietTextGroup}>
               <Text style={styles.quietTitle}>وضع ليلي هادئ</Text>
               <Text style={styles.quietSubtitle}>
-                {quietNight ? 'مفعّل · سطوع أقل' : 'إيقاف الحركة تلقائي · اضغط لسطوع أقل'}
+                {quietNight ? 'مفعّل · سطوع أقل' : reduceMotion ? 'إيقاف الحركة تلقائي · اضغط لسطوع أقل' : 'اضغط لسطوع أقل'}
               </Text>
             </View>
             <Ionicons accessible={false}

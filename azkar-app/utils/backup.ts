@@ -16,6 +16,7 @@ import type { SettingsBackup } from '@/store/useSettingsStore';
 import type { TasbeehBackup } from '@/store/useTasbeehStore';
 import type { StreakBackup } from '@/store/useStreakStore';
 import type { CustomGroupsBackup } from '@/store/useCustomGroupsStore';
+import { isDayChain } from './settingsUx.ts';
 
 // Import dynamically to avoid circular dependency — load once at module init
 let builtinCategoryTitlesCache: Set<string> | null = null;
@@ -342,12 +343,17 @@ function rebuildZekr(value: unknown, legacy: boolean): Zekr {
   );
   const zekrText = record.zekr !== undefined ? record.zekr : legacy ? record.text : undefined;
   const category = requireString(record.category);
+  // الواجهة لا تنشئ ذكرًا فارغًا ولا فئة فارغة؛ استيرادهما يصنع ذكرًا
+  // يتيمًا لا يظهر في أي فئة ويُحسب في الملخص كأنه بيانات حقيقية.
+  if (!category.trim()) fail();
   // Legacy v1 only required category + zekr/text; missing optional fields get
   // the defaults its UI expected. Present-but-malformed values (including a
   // null count) are rejected by the same validation v2 gets.
+  const zekrValue = requireString(zekrText);
+  if (!zekrValue.trim()) fail();
   return {
     category,
-    zekr: requireString(zekrText),
+    zekr: zekrValue,
     description: record.description === undefined && legacy ? '' : requireString(record.description),
     count: record.count === undefined && legacy ? '' : requireCount(record.count),
     reference: record.reference === undefined && legacy ? '' : requireString(record.reference),
@@ -362,6 +368,8 @@ function rebuildZekrChanges(value: unknown): Partial<Zekr> {
   for (const field of ZEKR_FIELDS) {
     if (record[field] !== undefined) changes[field] = requireString(record[field]);
   }
+  if (changes.category !== undefined && !changes.category.trim()) fail();
+  if (changes.zekr !== undefined && !changes.zekr.trim()) fail();
   if (record.count !== undefined) changes.count = requireCount(record.count);
   return changes;
 }
@@ -430,11 +438,11 @@ function rebuildMomentWindows(value: unknown): MomentWindows {
     if (start === end) fail();
     windows[moment] = [start, end];
   }
-  // Match setMomentWindows: one continuous, non-overlapping 24-hour chain.
-  const sorted = MOMENTS.map(moment => windows[moment]).sort(([a], [b]) => a.localeCompare(b));
-  const continuous = new Set(sorted.map(([start]) => start)).size === 4 &&
-    sorted.every((window, index) => window[1] === sorted[(index + 1) % sorted.length][0]);
-  if (!continuous) fail();
+  // Match setMomentWindows exactly (isDayChain, the single source of
+  // truth): declared-order chain, durations summing to 1440 — no overlap,
+  // no permuted labels. Sorting first used to accept both. No 30-minute
+  // minimum: a legacy short window imports and stays fixable in the editor.
+  if (!isDayChain(windows as MomentWindows)) fail();
   return windows as MomentWindows;
 }
 
@@ -442,7 +450,7 @@ function rebuildSettings(value: unknown): BackupV2['settings'] {
   const record = requireObject(value);
   requireKeys(record, ['notifications', 'reminderTypes', 'athkarFontSize', 'themeMode', 'momentWindows', 'nightModeOverride', 'showAfterPrayerShortcut'],
     ['notifications', 'reminderTypes', 'athkarFontSize', 'themeMode', 'momentWindows', 'nightModeOverride']);
-  if (record.themeMode !== 'dark' && record.themeMode !== 'light') fail();
+  if (record.themeMode !== 'dark' && record.themeMode !== 'light' && record.themeMode !== 'moment') fail();
   if (!Number.isInteger(record.athkarFontSize) ||
       (record.athkarFontSize as number) < 16 || (record.athkarFontSize as number) > 60) fail();
   if (record.nightModeOverride !== null && typeof record.nightModeOverride !== 'boolean') fail();

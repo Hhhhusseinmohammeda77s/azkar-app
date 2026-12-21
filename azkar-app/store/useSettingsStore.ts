@@ -8,7 +8,7 @@ import {
   DEFAULT_NOTIFICATION_SETTINGS,
 } from '@/types/athkar';
 import { scheduleAllNotifications, hasNotificationPermission, cancelAllNotifications } from '@/hooks/useNotifications';
-import type { ThemeMode } from '@/constants/theme';
+import type { ThemeChoice } from '@/constants/theme';
 
 // ─── MMKV Instance (v4 API) ───────────────────────────────────
 
@@ -79,9 +79,9 @@ const loadFontSize = (): number => {
   return 24;
 };
 
-const loadThemeMode = (): ThemeMode => {
+const loadThemeMode = (): ThemeChoice => {
   const saved = storage.getString('themeMode');
-  return saved === 'light' ? 'light' : 'dark';
+  return saved === 'light' || saved === 'moment' ? saved : 'dark';
 };
 
 const loadShowAfterPrayerShortcut = (): boolean =>
@@ -91,7 +91,7 @@ interface SettingsState {
   notifications: NotificationSettings;
   reminderTypes: ReminderTypes;
   athkarFontSize: number;
-  themeMode: ThemeMode;
+  themeMode: ThemeChoice;
   showAfterPrayerShortcut: boolean;
   updateNotificationSetting: (
     key: keyof NotificationSettings,
@@ -100,7 +100,7 @@ interface SettingsState {
   setReminderType: (ward: ReminderWard, type: ReminderType) => void;
   rescheduleAllNotifications: () => Promise<void>;
   setAthkarFontSize: (size: number) => void;
-  setThemeMode: (mode: ThemeMode) => void;
+  setThemeMode: (mode: ThemeChoice) => void;
   setShowAfterPrayerShortcut: (show: boolean) => void;
   clearStore: () => Promise<void>;
   reconcileNotificationPermission: () => Promise<boolean>;
@@ -132,10 +132,19 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const updated = { ...get().reminderTypes, [ward]: type };
     storage.set('reminderTypes', JSON.stringify(updated));
     set({ reminderTypes: updated });
-    await get().rescheduleAllNotifications();
+    // النوع محفوظ؛ فشل جدولة منصة بلا إشعارات لا يرمي رفضًا غير ملتقط
+    // في وجه نقرة، وأقرب إعادة جدولة تطبّقه.
+    try { await get().rescheduleAllNotifications(); } catch { /* منصة بلا جدولة */ }
   },
 
   rescheduleAllNotifications: async () => {
+    // النية محفوظة في الإعدادات حتى عند رفض الصلاحية، لكن لا جدولة
+    // وهمية: بلا صلاحية نلغي المجدول ولا ندّعي أن شيئًا سيصل.
+    const granted = await hasNotificationPermission();
+    if (!granted) {
+      await cancelAllNotifications();
+      return;
+    }
     await scheduleAllNotifications(get().notifications, get().reminderTypes);
   },
 
@@ -150,14 +159,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       await get().rescheduleAllNotifications();
       return true;
     }
-    const updated = Object.fromEntries(
-      Object.entries(get().notifications).map(([key, value]) => [
-        key,
-        key.endsWith('Enabled') ? false : value,
-      ])
-    ) as NotificationSettings;
-    storage.set('notificationSettings', JSON.stringify(updated));
-    set({ notifications: updated });
+    // حفظ النية (جولة ٣): رفض الصلاحية لا يمحو اختيار المستخدم صامتًا.
+    // تبقى التذكيرات «مفعّلة بنية صاحبها» وصفّها يقول الحقيقة وطريق الإصلاح،
+    // وتُجدول فور منح الصلاحية. نلغي المجدول فقط حتى لا يصل شيء بلا إذن.
     await cancelAllNotifications();
     return false;
   },
@@ -167,7 +171,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ athkarFontSize: size });
   },
 
-  setThemeMode: (mode: ThemeMode) => {
+  setThemeMode: (mode: ThemeChoice) => {
     storage.set('themeMode', mode);
     set({ themeMode: mode });
   },
@@ -186,7 +190,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       themeMode: 'dark',
       showAfterPrayerShortcut: true,
     });
-    await get().rescheduleAllNotifications();
+    // التهيئة يجب أن تكتمل: فشل الجدولة على منصة بلا إشعارات لا يجهض
+    // بقية خطوات مسح المخازن في الشاشة (طبقة ٣).
+    try { await get().rescheduleAllNotifications(); } catch { /* منصة بلا جدولة */ }
   },
 
   restoreFromBackup: (data) => {

@@ -4,6 +4,8 @@
 // ─── Theme modes ───────────────────────────────────────────────
 
 export type ThemeMode = 'dark' | 'light'
+/** اختيار المستخدم: صريح (يربح على الليل) أو «يتبع اللحظة» (وحده يسلّم). */
+export type ThemeChoice = ThemeMode | 'moment'
 
 export const darkColors = {
   // OLED Backgrounds — saves battery, makes colors pop
@@ -286,19 +288,21 @@ const momentTones: Record<MomentPaletteName, { dark: MomentTone; light: MomentTo
       textAthkar: '#D2D9E1',
       textHighlight: '#C4B18A',
     },
+    // فاتح صريح ليلاً يبقى فاتحًا (سلّم الأسبقية): ورق ليلي هادئ مزرقّ،
+    // لا سطح داكن متنكّر — اختيار المستخدم لا يُنقض صامتًا.
     light: {
-      background: '#070A0F',
-      surface: '#0E131B',
-      surfaceHighlight: '#171E29',
-      surfaceBorder: '#283240',
-      primary: '#79AF9D',
-      secondary: '#B5A075',
-      glowPrimary: '#79AF9D',
-      glowSecondary: '#B5A075',
-      textPrimary: '#DCE2E9',
-      textSecondary: '#98A3B2',
-      textAthkar: '#D2D9E1',
-      textHighlight: '#C4B18A',
+      background: '#EDF0F4',
+      surface: '#FFFFFF',
+      surfaceHighlight: '#DFE6EE',
+      surfaceBorder: '#C9D4E0',
+      primary: '#0B6B57',
+      secondary: '#7A4A12',
+      glowPrimary: '#0B6B57',
+      glowSecondary: '#7A4A12',
+      textPrimary: '#17202B',
+      textSecondary: '#46566A',
+      textAthkar: '#22303F',
+      textHighlight: '#6E420E',
     },
   },
 }
@@ -330,17 +334,15 @@ export const getMomentColors = (
   quietNight = false,
 ): Colors => {
   if (moment === 'night' && quietNight) return quietNightPalette
-  // Night deliberately renders a dark surface in both base modes. Do not retain
-  // light-only surfaces or the white onAccent foreground on those dark tones.
-  return moment === 'night'
-    ? { ...darkColors, ...momentTones.night[mode], onAccent: darkColors.onAccent }
-    : { ...getColors(mode), ...momentTones[moment][mode] }
+  // سلّم الأسبقية: الوضع الفعّال محسوم قبل هنا (resolveThemeLadder) —
+  // «يتبع اللحظة» وحده يصل ليلاً بداكن، والصريح يصل كما اختاره صاحبه.
+  return { ...getColors(mode), ...momentTones[moment][mode] }
 }
 
 export const getMomentGlows = (
   moment: MomentPaletteName,
   mode: ThemeMode,
-): Glows => moment === 'night'
+): Glows => moment === 'night' && mode === 'dark'
   ? {
       primary: { boxShadow: 'none', elevation: 0 },
       secondary: { boxShadow: 'none', elevation: 0 },
